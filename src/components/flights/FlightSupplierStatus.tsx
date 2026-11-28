@@ -7,7 +7,7 @@ import { Card } from "@/components/ui/Card";
 
 // The Flights page states plainly whether live flight data is available. With no supplier connected it
 // shows NO search form and NO results: fares and availability only ever come from an authorised supplier.
-export function FlightSupplierStatus({ suppliers }: { suppliers: readonly Pick<FlightSupplier, "name" | "kind">[] }) {
+export function FlightSupplierStatus({ suppliers }: { suppliers: readonly Pick<FlightSupplier, "name" | "kind" | "testMode">[] }) {
   const item = getNavItem("/flights");
   const connected = suppliers.length > 0;
   return (
@@ -26,9 +26,16 @@ export function FlightSupplierStatus({ suppliers }: { suppliers: readonly Pick<F
                   {suppliers.map((s) => (
                     <li key={s.name}>
                       <span className="font-medium text-navy-900">{s.name}</span> · {s.kind}
+                      {s.testMode && <span className="ml-2 rounded-md bg-amber-500 px-1.5 py-0.5 text-[11px] font-bold text-white">TEST MODE</span>}
                     </li>
                   ))}
                 </ul>
+                {suppliers.some((s) => s.testMode) && (
+                  <p className="mt-2 max-w-2xl text-sm text-amber-800" data-testid="supplier-test-mode">
+                    Test mode: offers come from the supplier&apos;s test environment. They are sandbox data, not real fares or availability,
+                    and nothing can be booked or ticketed for real. Use the manual workflow on each booking for real reservations.
+                  </p>
+                )}
               </>
             ) : (
               <>

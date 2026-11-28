@@ -27,15 +27,19 @@ const offer = (over = {}) => ({
 const AMADEUS = [{ name: "Amadeus" }];
 
 describe("no live supplier is connected, and none is faked", () => {
-  it("the registry is empty, so live search is unavailable", () => {
-    assert.deepEqual([...connectedSuppliers()], []);
-    assert.equal(liveSearchAvailable(), false);
+  it("the registry is empty unless Duffel test mode is configured, so live search is unavailable", () => {
+    assert.deepEqual([...connectedSuppliers({})], []);
+    assert.equal(liveSearchAvailable(), connectedSuppliers().length > 0);
+    assert.deepEqual([...connectedSuppliers({ DUFFEL_ACCESS_TOKEN: "duffel_test_abc", DUFFEL_ENVIRONMENT: "test" })], [{ name: "Duffel", kind: "NDC", testMode: true }]);
+    assert.deepEqual([...connectedSuppliers({ DUFFEL_ACCESS_TOKEN: "duffel_live_abc", DUFFEL_ENVIRONMENT: "test" })], [], "a live token never connects");
+    assert.deepEqual([...connectedSuppliers({ DUFFEL_ACCESS_TOKEN: "duffel_test_abc", DUFFEL_ENVIRONMENT: "live" })], [], "live mode never connects");
   });
 
-  it("the registry contains no demo, sample or mock supplier", () => {
+  it("the registry contains no demo, sample or mock supplier, and every connection is test mode", () => {
     const src = read("src/lib/flight-suppliers.ts");
-    assert.match(src, /const CONNECTED_SUPPLIERS: readonly FlightSupplier\[\] = \[\];/);
+    assert.match(src, /return duffelStatus\(env\)\.ok \? \[duffelSupplier\] : \[\];/);
     assert.ok(!/class \w*(Demo|Mock|Sample|Fake)\w*Supplier|name: "(Demo|Mock|Sample|Fake)/i.test(src));
+    assert.match(read("src/lib/suppliers/duffel.ts"), /export const duffelSupplier: Pick<FlightSupplier, "name" \| "kind" \| "testMode"> = \{ name: DUFFEL_NAME, kind: "NDC", testMode: true \};/);
   });
 
   it("the Flights page shows 'not connected' and has no search form or results", () => {
@@ -47,7 +51,14 @@ describe("no live supplier is connected, and none is faked", () => {
     assert.ok(!/<form|<input|<select|onSubmit|\$\d|USD \d|fare: \d/i.test(ui), "no search form, prices or results");
   });
 
-  it("the app never writes flight offers itself (only a supplier connection may, migration 24)", () => {
+  it("only the supplier connection writes flight offers, through the service role, after checking each offer (migration 24)", () => {
+    const store = read("src/lib/suppliers/duffel-store.ts");
+    assert.match(store, /const admin = createAdminClient\(\);/);
+    assert.match(store, /m\.row\.test_mode && supplierOfferProblems\(m\.offer\)\.length === 0/);
+    assert.ok(store.indexOf("supplierOfferProblems(m.offer)") < store.indexOf('.from("flight_offers").insert('), "checked before stored");
+  });
+
+  it("the app never writes flight offers anywhere else", () => {
     const files = [];
     const walk = (dir) => {
       for (const name of readdirSync(dir)) {
@@ -57,7 +68,7 @@ describe("no live supplier is connected, and none is faked", () => {
       }
     };
     walk(fileURLToPath(new URL("../../src", import.meta.url)));
-    for (const f of files) {
+    for (const f of files.filter((x) => !x.replace(/\\/g, "/").endsWith("src/lib/suppliers/duffel-store.ts"))) {
       const src = readFileSync(f, "utf8");
       assert.ok(!/from\(\s*["']flight_offers["']\s*\)\s*\.(insert|update|upsert|delete)/.test(src), `${f} writes flight_offers`);
     }

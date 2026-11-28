@@ -2,8 +2,10 @@
 // implements FlightSupplier, and only offers returned by a connected supplier are ever shown or stored
 // (the database refuses offers from app users and placeholder providers, migration 24).
 //
-// No supplier is connected yet, so the registry below is EMPTY on purpose. There is no demo or sample
-// supplier: fares, availability and ticket numbers must never be invented. Pure, unit-tested.
+// The only connection is Duffel, in TEST MODE, and only when it is configured on the server
+// (src/lib/suppliers/duffel.ts); otherwise the registry is empty. There is no demo or sample supplier:
+// fares, availability and ticket numbers must never be invented. Unit-tested.
+import { duffelStatus, duffelSupplier } from "@/lib/suppliers/duffel";
 
 export type CabinClass = "Economy" | "Premium economy" | "Business" | "First";
 
@@ -56,6 +58,8 @@ export interface FlightSupplier {
   /** Name shown to staff and stored with each offer, e.g. "Amadeus". */
   readonly name: string;
   readonly kind: "GDS" | "NDC" | "Consolidator";
+  /** True for a supplier test environment: its offers and orders are sandbox data, never real. */
+  readonly testMode: boolean;
   search(request: FlightSearchRequest): Promise<SupplierOffer[]>;
   price(offerId: string): Promise<SupplierOffer>;
   fareRules(offerId: string): Promise<unknown>;
@@ -64,14 +68,14 @@ export interface FlightSupplier {
 /** Placeholder names the database also refuses (migration 24): offers never come from these. */
 export const PLACEHOLDER_SUPPLIER_NAMES = ["manual", "demo", "sample", "test", "mock", "fake"];
 
-/**
- * Connected suppliers. Empty until an authorised GDS / NDC / consolidator account is configured.
- * Do not add demo, sample or mock suppliers here.
- */
-const CONNECTED_SUPPLIERS: readonly FlightSupplier[] = [];
+export type ConnectedSupplier = Pick<FlightSupplier, "name" | "kind" | "testMode">;
 
-export function connectedSuppliers(): readonly FlightSupplier[] {
-  return CONNECTED_SUPPLIERS;
+/**
+ * Connected suppliers: Duffel (test mode) when DUFFEL_ENVIRONMENT=test and a Duffel test token are set on
+ * the server, otherwise none. Do not add demo, sample or mock suppliers here.
+ */
+export function connectedSuppliers(env: Record<string, string | undefined> = process.env): readonly ConnectedSupplier[] {
+  return duffelStatus(env).ok ? [duffelSupplier] : [];
 }
 
 export const liveSearchAvailable = () => connectedSuppliers().length > 0;

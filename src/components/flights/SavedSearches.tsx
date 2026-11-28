@@ -6,13 +6,14 @@ import Link from "next/link";
 import { Card, CardHeader } from "@/components/ui/Card";
 import { formatDate } from "@/lib/format";
 import type { SavedSearch } from "@/lib/saved-searches";
+import { DuffelOffers } from "@/components/flights/DuffelOffers";
 
-export function SavedSearches({ searches, more, limit }: { searches: SavedSearch[]; more: boolean; limit: number }) {
+export function SavedSearches({ searches, more, limit, duffel = false, canOrder = false }: { searches: SavedSearch[]; more: boolean; limit: number; duffel?: boolean; canOrder?: boolean }) {
   return (
     <Card>
       <CardHeader
         title="Saved searches"
-        subtitle={`Search requests saved from "Describe the trip", newest first${more ? ` (latest ${limit} shown)` : ""}. Not searched: no flight supplier is connected yet.`}
+        subtitle={`Search requests saved from "Describe the trip", newest first${more ? ` (latest ${limit} shown)` : ""}. ${duffel ? "Open one to search Duffel's test environment (test data only)." : "Not searched: no flight supplier is connected yet."}`}
       />
       <div className="p-5 sm:p-6">
         {searches.length === 0 ? (
@@ -55,6 +56,7 @@ export function SavedSearches({ searches, more, limit }: { searches: SavedSearch
                     </dl>
                     {s.notes.length > 0 && <List title="Other requests" items={s.notes} />}
                     {s.openQuestions.length > 0 && <List title="Open questions when saved" items={s.openQuestions} />}
+                    {duffel && <DuffelOffers searchId={s.id} childCount={s.counts.children} infantCount={s.counts.infants} preferredAirlines={s.preferredAirlines} canOrder={canOrder} />}
                     <p className="text-xs text-navy-400">
                       {s.searched ? "Searched with a supplier." : "Not searched: no fares or availability."} Baggage and fare conditions are the customer&apos;s requests, not confirmed allowances or rules.
                     </p>

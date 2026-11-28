@@ -58,9 +58,9 @@ before(async () => {
 
 // ═════════════════════════════════════════════════════════════════════════════
 describe("1 · Migrations & structure", () => {
-  it("applies all 25 migrations in order on an empty database", () => {
+  it("applies all 26 migrations in order on an empty database", () => {
     const files = migrationFiles();
-    assert.equal(files.length, 25);
+    assert.equal(files.length, 26);
     assert.deepEqual(files, [...files].sort());
   });
 
@@ -2211,6 +2211,125 @@ describe("26 · AI flight-request readings: logged, limited, no personal data (m
     await asOwner(db, async (q) => {
       const [g] = await q("select has_function_privilege('authenticated', 'private.guard_ai_flight_request()', 'execute') auth, has_function_privilege('anon', 'private.guard_ai_flight_request()', 'execute') anon");
       assert.deepEqual(g, { auth: false, anon: false });
+    });
+  });
+});
+
+// ═════════════════════════════════════════════════════════════════════════════
+describe("27 · Duffel supplier, test mode only (migration 26)", () => {
+  // Inside one rolled-back transaction: act as a signed-in user, or as the supplier connection (service role).
+  const as = async (q, userId) => {
+    if (userId) {
+      await q("select set_config('request.jwt.claims', $1, true)", [JSON.stringify({ sub: userId, role: "authenticated" })]);
+      await q("set local role authenticated");
+    } else {
+      await q("reset role");
+      await q("select set_config('request.jwt.claims', '', true)");
+    }
+  };
+  const SEARCH = "insert into flight_searches (organization_id, origin, destination, depart_on, adults) values ($1, 'JFK', 'EWR', current_date + 30, 1) returning id";
+  const CLAIM = "select public.claim_supplier_search($1, 'Duffel') id";
+  const OFFER = `insert into flight_offers (organization_id, search_id, provider, provider_offer_id, base_amount, tax_amount, currency, test_mode, supplier_request_id, provider_request_id)
+                 values ($1, $2, 'Duffel', $3, 100, 20, 'USD', $4, $5, 'orq_test') returning id`;
+
+  it("an agent who can see the saved search starts a supplier search; it is logged as test mode, by them", async () => {
+    await asOwner(db, async (q) => {
+      await as(q, USERS.sara.id);
+      const [s] = await q(SEARCH, [ORG]);
+      const [{ id }] = await q(CLAIM, [s.id]);
+      await as(q, null);
+      const [row] = await q("select provider, test_mode, status, requested_by from supplier_search_requests where id = $1", [id]);
+      assert.deepEqual(row, { provider: "Duffel", test_mode: true, status: "Requested", requested_by: USERS.sara.id });
+    });
+  });
+
+  it("refuses searches the person can't see, other providers, and roles that don't work with flights", async () => {
+    await asOwner(db, async (q) => {
+      await as(q, USERS.sara.id);
+      const [s] = await q(SEARCH, [ORG]);
+      await q.fails("select public.claim_supplier_search($1, 'Amadeus')", [s.id], /isn't connected/);
+      await as(q, null);
+      await as(q, USERS.priya.id); // another sales team: outside Sara's sales scope
+      await q.fails(CLAIM, [s.id], /couldn't be found/);
+      await as(q, null);
+      await as(q, USERS.fiona.id);
+      await q.fails(CLAIM, [s.id], /couldn't be found|can't search/);
+      await as(q, null);
+      await as(q, USERS.leo.id); // ticketing sees every search in the agency
+      assert.equal((await q(CLAIM, [s.id])).length, 1);
+    });
+  });
+
+  it("allows 100 supplier searches per person per day, and refuses the 101st", async () => {
+    await asOwner(db, async (q) => {
+      await as(q, USERS.sara.id);
+      const [s] = await q(SEARCH, [ORG]);
+      for (let i = 0; i < 100; i++) await q(CLAIM, [s.id]);
+      await q.fails(CLAIM, [s.id], /Daily limit reached: 100 supplier searches per person per day/);
+      await as(q, null);
+      await as(q, USERS.leo.id);
+      assert.equal((await q(CLAIM, [s.id])).length, 1, "each person has their own allowance");
+    });
+  });
+
+  it("app users can't write search requests, offers or test orders themselves", async () => {
+    await asOwner(db, async (q) => {
+      await as(q, USERS.sara.id);
+      const [s] = await q(SEARCH, [ORG]);
+      const [{ id }] = await q(CLAIM, [s.id]);
+      await q.fails("update supplier_search_requests set status = 'Completed' where id = $1", [id], /permission denied/);
+      await q.fails("insert into supplier_search_requests (organization_id, search_id, provider, requested_by) values ($1, $2, 'Duffel', $3)", [ORG, s.id, USERS.sara.id], /permission denied/);
+      await q.fails(OFFER, [ORG, s.id, "off_1", true, id], /permission denied/);
+      await q.fails(`insert into supplier_test_orders (organization_id, search_id, provider, provider_order_id, order_type, status, created_by)
+                     values ($1, $2, 'Duffel', 'ord_1', 'hold', 'Held', $3)`, [ORG, s.id, USERS.sara.id], /permission denied/);
+    });
+  });
+
+  it("the supplier connection stores test offers; a live Duffel offer is refused", async () => {
+    await asOwner(db, async (q) => {
+      await as(q, USERS.sara.id);
+      const [s] = await q(SEARCH, [ORG]);
+      const [{ id }] = await q(CLAIM, [s.id]);
+      await as(q, null);
+      await q("update supplier_search_requests set status = 'Completed', offer_count = 1, provider_request_id = 'orq_test', completed_at = now() where id = $1", [id]);
+      assert.equal((await q(OFFER, [ORG, s.id, "off_test_1", true, id])).length, 1);
+      await q.fails(OFFER, [ORG, s.id, "off_live_1", false, id], /flight_offers_duffel_test_only/);
+      await q.fails("insert into supplier_search_requests (organization_id, search_id, provider, test_mode, requested_by) values ($1, $2, 'Duffel', false, $3)", [ORG, s.id, USERS.sara.id], /check/);
+      await as(q, USERS.sara.id);
+      const offers = await q("select provider, test_mode, total_amount from flight_offers where search_id = $1", [s.id]);
+      assert.deepEqual(offers, [{ provider: "Duffel", test_mode: true, total_amount: "120.00" }], "the agent can read the stored test offer");
+      await as(q, null);
+      await as(q, USERS.sam.id);
+      assert.equal((await q("select 1 from flight_offers where search_id = $1", [s.id])).length, 0, "support can't");
+    });
+  });
+
+  it("test orders: test mode only, readable with the search, audited, and never a booking, PNR or ticket", async () => {
+    await asOwner(db, async (q) => {
+      await as(q, USERS.leo.id);
+      const [s] = await q(SEARCH, [ORG]);
+      await as(q, null);
+      const ORDER = `insert into supplier_test_orders (organization_id, search_id, provider, provider_order_id, order_type, status, booking_reference, documents, total_amount, currency, test_mode, created_by)
+                     values ($1, $2, 'Duffel', $3, 'hold', 'Held', 'RZPNX8', '[]', 120, 'USD', $4, $5) returning id`;
+      const [o] = await q(ORDER, [ORG, s.id, "ord_test_1", true, USERS.leo.id]);
+      await q.fails(ORDER, [ORG, s.id, "ord_live_1", false, USERS.leo.id], /check/);
+      const audit = await q("select 1 from audit_logs where table_name = 'supplier_test_orders' and record_id = $1", [o.id]);
+      assert.equal(audit.length, 1, "recorded in the audit log");
+      const links = await q(`select table_name, column_name from information_schema.columns
+                             where table_schema = 'public' and table_name in ('bookings', 'pnr_records', 'tickets') and column_name like '%test_order%'`);
+      assert.deepEqual(links, [], "nothing links test orders to bookings, PNRs or tickets");
+      await as(q, USERS.leo.id);
+      assert.equal((await q("select 1 from supplier_test_orders where id = $1", [o.id])).length, 1);
+      await as(q, null);
+      await as(q, USERS.fiona.id);
+      assert.equal((await q("select 1 from supplier_test_orders where id = $1", [o.id])).length, 0);
+    });
+  });
+
+  it("only signed-in staff can call claim_supplier_search", async () => {
+    await asOwner(db, async (q) => {
+      const [g] = await q("select has_function_privilege('anon', 'public.claim_supplier_search(uuid, text)', 'execute') anon, has_function_privilege('authenticated', 'public.claim_supplier_search(uuid, text)', 'execute') auth");
+      assert.deepEqual(g, { anon: false, auth: true });
     });
   });
 });

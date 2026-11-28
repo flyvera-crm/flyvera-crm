@@ -172,6 +172,20 @@ allowances, PNRs or tickets.
   trigger's message still says "before asking the AI"; rewording it would need a new migration.)
 - The service role is not limited. Nobody can call `private.guard_ai_flight_request()` directly.
 
+## Duffel flight supplier, TEST MODE ONLY (migration 26)
+Duffel (an NDC supplier) is connected in its **test environment** only, from the server
+(`src/lib/suppliers/`): `DUFFEL_ENVIRONMENT=test`, a `duffel_test_` token, and every response must say
+`live_mode: false`. Its offers and orders are sandbox data, never real fares, availability, PNRs or tickets.
+- **Searches:** agents with a flight role start one through `claim_supplier_search()` (access to the saved
+  search, role, **100 per person per day**); the outcome is logged in `supplier_search_requests`.
+- **Offers:** stored in `flight_offers` by the supplier connection only (service role), after the CRM's offer
+  checks, with `test_mode = true`; the database refuses a live Duffel offer. A price check refreshes the
+  offer and keeps the last 10 checks in `itinerary.price_checks`.
+- **Test orders:** admins and ticketing agents only, fictional passengers only, always after a fresh price
+  check (a changed price stops the order until the agent confirms it). Recorded in `supplier_test_orders`
+  (TEST only, audited) without any passenger details. Nothing links them to bookings, `pnr_records`,
+  tickets or invoices; the manual booking / PNR / ticket workflow is unchanged.
+
 ## Development seed
 `seed.sql` reproduces the app's demo data (24 customers, 18 leads, 8 quotations, 8 bookings, 9 payments)
 plus staff, teams, passengers, PNRs, tickets, invoices, WhatsApp and AI samples, and a second test agency.
@@ -184,19 +198,19 @@ Sam (support), Tom (disabled), Nora (admin of the test agency).
 ```
 npm run db:test
 ```
-Creates an in-memory PostgreSQL (PGlite), applies the stand-in + all migrations + seed, and runs **143 tests**
-in 26 sections: structure, seed totals vs the app, relationships and money rules, agency isolation, each of
-the six roles, passport protection, audit log, storage, and the rules of migrations 14–25 (archiving,
+Creates an in-memory PostgreSQL (PGlite), applies the stand-in + all migrations + seed, and runs **150 tests**
+in 27 sections: structure, seed totals vs the app, relationships and money rules, agency isolation, each of
+the six roles, passport protection, audit log, storage, and the rules of migrations 14–26 (archiving,
 booking creation and payment corrections, ticketing, invoices, refund requests, team & access, dashboard
 data, agency settings, gap fills, quotation answer lock, PNR verification, supplier-safe flights,
-flight-request readings).
+flight-request readings, Duffel test mode).
 
 ```
 npm run test:unit
 ```
 Runs the unit tests for the app's pure business rules (dashboard figures, CSV exports, settings, suppliers,
 lead activity, invoice wording, security headers, navigation, PNR verification, flight suppliers, the
-flight-request reader) with Node's test runner — no database needed (246 tests).
+flight-request reader, Duffel test mode) with Node's test runner — no database needed (298 tests).
 
 ### What PGlite tests do NOT cover
 PGlite is real PostgreSQL, but `supabase/tests/supabase-shim.sql` only imitates Supabase. Not tested:

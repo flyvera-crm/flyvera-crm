@@ -112,7 +112,7 @@ describe("loading: read-only, as the signed-in user", () => {
 
   it("the Flights page lists them below the request panel, and saving refreshes the page", () => {
     const page = read("src/app/(crm)/flights/page.tsx");
-    assert.match(page, /\{saved\.allowed && <SavedSearches searches=\{saved\.searches\} more=\{saved\.more\} limit=\{SAVED_SEARCH_LIMIT\} \/>\}/);
+    assert.match(page, /\{saved\.allowed && <SavedSearches searches=\{saved\.searches\} more=\{saved\.more\} limit=\{SAVED_SEARCH_LIMIT\} duffel=\{duffel\} canOrder=\{duffel && testOrders\.allowed\} \/>\}/);
     assert.ok(page.indexOf("<FlightRequestPanel") < page.indexOf("<SavedSearches"));
     assert.match(read("src/lib/actions/flight-requests.ts"), /flight_search_id: search\.id[\s\S]*?refresh\(\);/);
   });

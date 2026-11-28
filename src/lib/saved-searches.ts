@@ -14,6 +14,8 @@ export type SavedSearch = {
   returnOn: string | null;
   flexibleDays: number | null;
   passengers: string; // "2 adults, 1 child"
+  counts: { adults: number; children: number; infants: number };
+  preferredAirlines: string[];
   cabin: string;
   details: { label: string; value: string }[]; // the customer's other requests, in display order
   notes: string[];
@@ -112,6 +114,8 @@ export function savedSearchFromRow(
     returnOn: tripType === "Return" ? row.return_on : null,
     flexibleDays: int(r.flexible_days, 0, 7),
     passengers: passengersText(row.adults, row.children, row.infants),
+    counts: { adults: row.adults, children: row.children, infants: row.infants },
+    preferredAirlines: strList(r.preferred_airlines, 2, 6).filter((c) => /^[A-Z0-9]{2}$/.test(c)),
     cabin: row.cabin,
     details,
     notes: strList(r.notes, 100, 8),

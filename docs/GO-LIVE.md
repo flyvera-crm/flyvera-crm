@@ -36,6 +36,8 @@ double-check the website name before using any menu.
 | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Production project → Project Settings → API Keys (publishable) | no (public; RLS protects data) |
 | `SUPABASE_SERVICE_ROLE_KEY` | Production project → Project Settings → API Keys (secret / service_role) | **yes** — Hostinger's environment variables only, never `NEXT_PUBLIC_`, never committed |
 | `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` | Generate once (below); base64 of 16, 24 or 32 random bytes (32 recommended). **Required: the build stops without it** | **yes** — same rules as the service-role key |
+| `DUFFEL_ACCESS_TOKEN` | Duffel dashboard (Test mode) → Developers → Access tokens. Optional, and **test tokens only** (`duffel_test_…`); without it the Flights page shows no supplier. Needs migration 26 | **yes** — same rules as the service-role key |
+| `DUFFEL_ENVIRONMENT` | Must be `test`. Anything else, or a live token, keeps Duffel disconnected | no |
 
 The service-role key is used on the server only, to send invitation emails and to remove revoked,
 unaccepted logins — always after checking that the caller is an admin.
