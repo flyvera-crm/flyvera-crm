@@ -58,9 +58,9 @@ before(async () => {
 
 // ═════════════════════════════════════════════════════════════════════════════
 describe("1 · Migrations & structure", () => {
-  it("applies all 26 migrations in order on an empty database", () => {
+  it("applies all 27 migrations in order on an empty database", () => {
     const files = migrationFiles();
-    assert.equal(files.length, 26);
+    assert.equal(files.length, 27);
     assert.deepEqual(files, [...files].sort());
   });
 
@@ -1853,7 +1853,7 @@ describe("24 · Manual PNR verification (migration 23)", () => {
       assert.equal(v.status, pnr.status, "the PNR's own status is untouched");
       assert.equal(await events(), eventsBefore + 1);
       const [e] = await q("select body from booking_events where booking_id = $1 order by created_at desc limit 1", [pnr.booking_id]);
-      assert.equal(e.body, `PNR ${pnr.record_locator} verified — Checked on the Emirates website`);
+      assert.equal(e.body, `PNR ${pnr.record_locator} verified (manual supplier check) — Checked on the Emirates website`);
     });
     await asUser(db, USERS.aisha.id, async (q) => {
       const pnr = await somePnr(q);
@@ -1864,16 +1864,16 @@ describe("24 · Manual PNR verification (migration 23)", () => {
     });
   });
 
-  it("Not verified needs a reason; Pending can't be chosen; notes are limited to 500 characters", async () => {
+  it("Not found and Failed need a reason; Pending can't be chosen; notes are limited to 500 characters", async () => {
     await asUser(db, USERS.leo.id, async (q) => {
       const pnr = await somePnr(q);
-      await q.fails("select verify_pnr($1, 'Not verified', null)", [pnr.id], /Say why the PNR could not be verified/);
-      await q.fails("select verify_pnr($1, 'Not verified', '  ')", [pnr.id], /Say why/);
-      await q.fails("select verify_pnr($1, 'Pending', 'x')", [pnr.id], /Choose Verified or Not verified/);
+      await q.fails("select verify_pnr($1, 'Not found', null)", [pnr.id], /Say why the PNR was not verified/);
+      await q.fails("select verify_pnr($1, 'Failed', '  ')", [pnr.id], /Say why/);
+      await q.fails("select verify_pnr($1, 'Pending', 'x')", [pnr.id], /Choose Verified, Not found or Failed/);
       await q.fails("select verify_pnr($1, 'Verified', $2)", [pnr.id, "x".repeat(501)], /at most 500/);
-      await q("select verify_pnr($1, 'Not verified', 'Airline has no record of this locator')", [pnr.id]);
+      await q("select verify_pnr($1, 'Not found', 'Airline has no record of this locator')", [pnr.id]);
       const v = await verification(q, pnr.id);
-      assert.equal(v.verification_status, "Not verified");
+      assert.equal(v.verification_status, "Not found");
       assert.equal(v.verification_notes, "Airline has no record of this locator");
       // A later check can change the result (each one stamped and on the timeline).
       await q("select verify_pnr($1, 'Verified', 'Re-checked by phone')", [pnr.id]);
@@ -1892,7 +1892,7 @@ describe("24 · Manual PNR verification (migration 23)", () => {
       assert.deepEqual([v.verification_status, v.verified_at, v.verified_by, v.verification_notes], ["Pending", null, null, null]);
 
       await q("select verify_pnr($1, 'Verified', 'ok')", [pnr.id]);
-      await q("update pnr_records set verification_status = 'Not verified', verification_notes = 'changed' where id = $1", [pnr.id]);
+      await q("update pnr_records set verification_status = 'Not found', verification_notes = 'changed' where id = $1", [pnr.id]);
       const after = await verification(q, pnr.id);
       assert.equal(after.verification_status, "Verified");
       assert.equal(after.verification_notes, "ok");
@@ -1958,9 +1958,10 @@ describe("24 · Manual PNR verification (migration 23)", () => {
   it("the database keeps results consistent, even for the service role", async () => {
     await asOwner(db, async (q) => {
       const [pnr] = await q("select id from pnr_records where organization_id = $1 limit 1", [ORG]);
-      await q.fails("update pnr_records set verification_status = 'Verified' where id = $1", [pnr.id], /verified_at_matches_status/);
-      await q.fails("update pnr_records set verification_status = 'Not verified', verified_at = now() where id = $1", [pnr.id], /not_verified_needs_notes/);
-      assert.equal(N(await q("update pnr_records set verification_status = 'Verified', verified_at = now() where id = $1 returning id", [pnr.id])), 1,
+      await q.fails("update pnr_records set verification_status = 'Verified', verification_source = 'Manual supplier check' where id = $1", [pnr.id], /verified_at_matches_status/);
+      await q.fails("update pnr_records set verification_status = 'Not found', verification_source = 'Manual supplier check', verified_at = now() where id = $1", [pnr.id], /negative_result_needs_notes/);
+      await q.fails("update pnr_records set verification_status = 'Verified', verified_at = now() where id = $1", [pnr.id], /result_has_source/);
+      assert.equal(N(await q("update pnr_records set verification_status = 'Verified', verification_source = 'Manual supplier check', verified_at = now() where id = $1 returning id", [pnr.id])), 1,
         "the service role (imports, support) is not limited to verify_pnr()");
     });
   });
@@ -2330,6 +2331,98 @@ describe("27 · Duffel supplier, test mode only (migration 26)", () => {
     await asOwner(db, async (q) => {
       const [g] = await q("select has_function_privilege('anon', 'public.claim_supplier_search(uuid, text)', 'execute') anon, has_function_privilege('authenticated', 'public.claim_supplier_search(uuid, text)', 'execute') auth");
       assert.deepEqual(g, { anon: false, auth: true });
+    });
+  });
+});
+
+// ═════════════════════════════════════════════════════════════════════════════
+describe("28 · PNR verification results, source and API path (migration 27)", () => {
+  const somePnr = async (q) =>
+    (await q("select id, booking_id, record_locator, status from pnr_records where status = 'Active' and organization_id = $1 order by record_locator limit 1", [ORG]))[0];
+  const state = async (q, id) =>
+    (await q("select verification_status, verification_source, verified_at, verified_by, verification_notes from pnr_records where id = $1", [id]))[0];
+  const lastEvent = async (q, bookingId) => (await q("select body from booking_events where booking_id = $1 order by created_at desc limit 1", [bookingId]))[0].body;
+  const API = "select record_pnr_api_verification($1, $2, $3, $4, $5)";
+
+  it("the results are Pending, Verified, Not found and Failed", async () => {
+    await asOwner(db, async (q) => {
+      const labels = (await q("select e.enumlabel from pg_enum e join pg_type t on t.oid = e.enumtypid where t.typname = 'pnr_verification_status' order by e.enumsortorder")).map((r) => r.enumlabel);
+      assert.deepEqual(labels, ["Pending", "Verified", "Not found", "Failed"]);
+    });
+  });
+
+  it("a manual check records its source, who, when and why; Failed needs a reason", async () => {
+    await asUser(db, USERS.leo.id, async (q) => {
+      const pnr = await somePnr(q);
+      await q.fails("select verify_pnr($1, 'Failed', null)", [pnr.id], /Say why the PNR was not verified/);
+      await q("select verify_pnr($1, 'Failed', 'Supplier portal down, will retry')", [pnr.id]);
+      const v = await state(q, pnr.id);
+      assert.deepEqual([v.verification_status, v.verification_source, v.verified_by, v.verification_notes], ["Failed", "Manual supplier check", USERS.leo.id, "Supplier portal down, will retry"]);
+      assert.ok(v.verified_at);
+      assert.equal(await lastEvent(q, pnr.booking_id), `PNR ${pnr.record_locator} failed (manual supplier check) — Supplier portal down, will retry`);
+    });
+  });
+
+  it("staff can't set or fake the source, and an identity change clears it", async () => {
+    await asUser(db, USERS.leo.id, async (q) => {
+      const pnr = await somePnr(q);
+      await q("update pnr_records set verification_status = 'Verified', verification_source = 'Supplier API', verified_at = now() where id = $1", [pnr.id]);
+      assert.deepEqual(Object.values(await state(q, pnr.id)), ["Pending", null, null, null, null], "ignored: only the functions record a result");
+      await q("select verify_pnr($1, 'Verified', 'ok')", [pnr.id]);
+      await q("update pnr_records set verification_source = 'Airline API' where id = $1", [pnr.id]);
+      assert.equal((await state(q, pnr.id)).verification_source, "Manual supplier check");
+      await q("update pnr_records set record_locator = 'ZZZ999' where id = $1", [pnr.id]);
+      assert.deepEqual([(await state(q, pnr.id)).verification_status, (await state(q, pnr.id)).verification_source], ["Pending", null]);
+    });
+  });
+
+  it("app users can't record an API result themselves, whatever their role", async () => {
+    for (const user of [USERS.leo, USERS.aisha]) {
+      await asUser(db, user.id, async (q) => {
+        const pnr = await somePnr(q);
+        await q.fails(API, [pnr.id, "Verified", "Supplier API", "x", user.id], /permission denied/);
+      });
+    }
+    await asOwner(db, async (q) => {
+      const [g] = await q("select has_function_privilege('authenticated', 'public.record_pnr_api_verification(uuid, pnr_verification_status, pnr_verification_source, text, uuid)', 'execute') auth, has_function_privilege('anon', 'public.record_pnr_api_verification(uuid, pnr_verification_status, pnr_verification_source, text, uuid)', 'execute') anon");
+      assert.deepEqual(g, { auth: false, anon: false });
+    });
+  });
+
+  it("the server's supplier connection records an API result for the ticketing agent who asked: audited and on the timeline", async () => {
+    await asOwner(db, async (q) => {
+      const pnr = await somePnr(q);
+      const audits = () => count(q, "select 1 from audit_logs where table_name = 'pnr_records' and record_id = $1", [pnr.id]);
+      const before = await audits();
+      await q(API, [pnr.id, "Verified", "Supplier API", "Reservation found, 2 passengers", USERS.leo.id]);
+      const v = await state(q, pnr.id);
+      assert.deepEqual([v.verification_status, v.verification_source, v.verified_by], ["Verified", "Supplier API", USERS.leo.id]);
+      assert.equal(await lastEvent(q, pnr.booking_id), `PNR ${pnr.record_locator} verified (Supplier API) — Reservation found, 2 passengers`);
+      assert.equal(await audits(), before + 1);
+      await q(API, [pnr.id, "Not found", "Airline API", "No reservation with this locator", USERS.aisha.id]);
+      assert.deepEqual(Object.values(await state(q, pnr.id)).slice(0, 2), ["Not found", "Airline API"]);
+    });
+  });
+
+  it("the API path refuses a requester who may not verify, a manual source, and a negative result without a reason", async () => {
+    await asOwner(db, async (q) => {
+      const pnr = await somePnr(q);
+      for (const u of [USERS.sara, USERS.fiona, USERS.sam, USERS.nora]) await q.fails(API, [pnr.id, "Verified", "Supplier API", "x", u.id], /You cannot verify this PNR/);
+      await q.fails(API, [pnr.id, "Verified", "Manual supplier check", "x", USERS.leo.id], /An API result needs an API source/);
+      await q.fails(API, [pnr.id, "Pending", "Supplier API", "x", USERS.leo.id], /Choose Verified, Not found or Failed/);
+      await q.fails(API, [pnr.id, "Failed", "Supplier API", null, USERS.leo.id], /Say why the PNR was not verified/);
+      assert.equal((await state(q, pnr.id)).verification_status, "Pending", "nothing was recorded");
+    });
+  });
+
+  it("verification never touches the PNR's reservation status or tickets", async () => {
+    await asOwner(db, async (q) => {
+      const pnr = await somePnr(q);
+      const tickets = () => q("select id, status from tickets where pnr_id = $1 order by id", [pnr.id]);
+      const before = await tickets();
+      await q(API, [pnr.id, "Failed", "Supplier API", "Supplier timed out", USERS.leo.id]);
+      assert.equal((await q("select status from pnr_records where id = $1", [pnr.id]))[0].status, pnr.status);
+      assert.deepEqual(await tickets(), before);
     });
   });
 });

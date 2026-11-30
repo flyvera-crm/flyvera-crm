@@ -9,6 +9,9 @@ import type { PostgrestError, SupabaseClient } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/server";
 import { getCurrentUser } from "@/lib/auth";
 import { storeLocalTime } from "@/lib/data/ticketing";
+import { apiVerificationResult, MANUAL_REQUIRED, pnrVerifierFor } from "@/lib/pnr-verifiers";
+import { recordApiVerification } from "@/lib/suppliers/pnr-verification-store";
+import type { PnrProvider } from "@/types/ticketing";
 import {
   CABIN_CLASSES,
   cleanTicketNumber,
@@ -19,6 +22,7 @@ import {
   PASSENGER_TYPES,
   PNR_PROVIDERS,
   PNR_STATUSES,
+  PNR_VERIFICATION_RESULTS,
   SEGMENT_STATUSES,
   TICKET_CHANGES,
   validatePassenger,
@@ -242,7 +246,7 @@ export async function verifyPnr(bookingDbId: unknown, pnrDbId: unknown, raw: unk
   if (!isId(pnrDbId)) return { ok: false, message: "That reservation couldn't be found." };
   const r = obj(raw);
   const v: VerifyPnrValues = {
-    status: r.status === "Verified" || r.status === "Not verified" ? r.status : "",
+    status: (PNR_VERIFICATION_RESULTS as readonly unknown[]).includes(r.status) ? (r.status as VerifyPnrValues["status"]) : "",
     notes: str(r, "notes"),
   };
   const problem = first(validateVerification(v));
@@ -256,6 +260,57 @@ export async function verifyPnr(bookingDbId: unknown, pnrDbId: unknown, raw: unk
   if (error) return { ok: false, message: friendly(error, "verify this reservation") };
   refresh();
   return { ok: true };
+}
+
+export type ApiVerifyResult =
+  | { ok: true; status: "Verified" | "Not found" | "Failed"; message: string }
+  | { ok: false; manualRequired: true; message: string }
+  | { ok: false; manualRequired?: false; message: string };
+
+/**
+ * Checks a PNR through the authorised airline / supplier API that handles it. With no API connected (today),
+ * nothing is recorded and the answer is "Manual supplier verification required": an admin or ticketing agent
+ * checks with the supplier and records the result with verifyPnr(). An API result (Verified only when the
+ * supplier found the same record locator) is recorded by the supplier connection (migration 27), stamped
+ * with the person who asked, on the timeline and audited.
+ */
+export async function verifyPnrWithApi(bookingDbId: unknown, pnrDbId: unknown): Promise<ApiVerifyResult> {
+  const user = await getCurrentUser();
+  const role = user.membership?.role;
+  if (role !== "admin" && role !== "ticketing_agent") return { ok: false, message: "Only an admin or a ticketing agent can verify PNRs." };
+  const ctx = await withBooking(bookingDbId);
+  if ("message" in ctx) return { ok: false, message: ctx.message };
+  const { supabase, booking } = ctx;
+  if (!isId(pnrDbId)) return { ok: false, message: "That reservation couldn't be found." };
+  const { data: pnr } = await supabase
+    .from("pnr_records")
+    .select("id, record_locator, airline_locator, airline, provider")
+    .eq("id", pnrDbId)
+    .eq("booking_id", booking.id)
+    .maybeSingle();
+  if (!pnr) return { ok: false, message: "That reservation couldn't be found on this booking." };
+
+  const verifier = pnrVerifierFor(pnr.provider as PnrProvider);
+  if (!verifier) {
+    return {
+      ok: false,
+      manualRequired: true,
+      message: `${MANUAL_REQUIRED}: no airline or supplier API is connected for ${pnr.provider} PNRs. Check ${pnr.record_locator} directly with your ticketing supplier, then record the result.`,
+    };
+  }
+
+  const query = { recordLocator: pnr.record_locator, airlineLocator: pnr.airline_locator ?? undefined, airline: pnr.airline ?? undefined, provider: pnr.provider as PnrProvider };
+  let answer: Parameters<typeof apiVerificationResult>[1];
+  try {
+    answer = { ok: true, lookup: await verifier.lookup(query) };
+  } catch (e) {
+    answer = { ok: false, error: e instanceof Error ? e.message : "no answer" };
+  }
+  const result = apiVerificationResult(query, answer, verifier.name);
+  const saved = await recordApiVerification({ pnrId: pnr.id, status: result.status, source: verifier.source, notes: result.notes, requestedBy: user.id });
+  if (!saved) return { ok: false, message: "The API answered, but the result couldn't be recorded. Ask your admin to check the server setup." };
+  refresh();
+  return { ok: true, status: result.status, message: `PNR ${pnr.record_locator}: ${result.status.toLowerCase()} (${verifier.source}).` };
 }
 
 export async function saveSegment(bookingDbId: unknown, segmentDbId: unknown, raw: unknown): Promise<ActionResult> {

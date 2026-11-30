@@ -1,5 +1,6 @@
 // Shared domain types. When real APIs are added later, API responses
 // should be mapped into these shapes so the UI doesn't need to change.
+import type { PnrVerificationStatus } from "@/types/ticketing";
 
 // Booking lifecycle: Pending (awaiting deposit) → Confirmed → Ticketed (documents issued) → Completed (travelled)
 export type BookingStatus = "Pending" | "Confirmed" | "Ticketed" | "Completed" | "Cancelled";
@@ -116,6 +117,11 @@ export type Booking = {
   ticketing?: { visible: boolean; passengers: number; ticketedPassengers: number };
   /** Refund requests on this booking, newest last (migration 18). */
   refundRequests?: RefundRequest[];
+  /**
+   * Airline reservations (PNRs) recorded by Ticketing for this booking, exactly as entered from the supplier.
+   * Separate from the booking reference (`id`, e.g. FV-10481), which is the agency's own number, never a PNR.
+   */
+  pnrs?: { locator: string; airlineLocator?: string; provider: string; status: string; verification: PnrVerificationStatus }[];
 };
 
 export type RefundRequestStatus = "Requested" | "Approved" | "Paid" | "Rejected" | "Withdrawn";

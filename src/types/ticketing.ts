@@ -32,11 +32,16 @@ export type Passenger = {
   isLead: boolean;
 };
 
-/** Manual check of a PNR with the airline/consolidator. Separate from the PNR's status and from tickets. */
-export type PnrVerificationStatus = "Pending" | "Verified" | "Not verified";
+/**
+ * Check of a PNR with the supplier / airline (migrations 23, 27). Separate from the PNR's status and from tickets.
+ * Pending = not checked yet; Not found = the supplier has no such reservation; Failed = the check couldn't be done.
+ */
+export type PnrVerificationStatus = "Pending" | "Verified" | "Not found" | "Failed";
 
 export type PnrVerification = {
   status: PnrVerificationStatus;
+  /** How the result was obtained (absent while Pending). */
+  source?: "Manual supplier check" | "Supplier API" | "Airline API";
   /** ISO timestamp of the latest check (absent while Pending). */
   at?: string;
   /** Who recorded it (display name). */
@@ -55,6 +60,8 @@ export type Pnr = {
   /** "YYYY-MM-DDTHH:mm" as entered (agency local time). */
   ticketingDeadline?: string;
   verification: PnrVerification;
+  /** Name of the authorised API that can check this PNR; absent = manual supplier verification required. */
+  apiVerifier?: string;
 };
 
 export type Segment = {

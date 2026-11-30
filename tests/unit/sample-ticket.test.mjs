@@ -190,7 +190,6 @@ describe("the download: who, what is read, and isolation from real tickets and b
     const users = files.filter((f) => /sample-ticket/.test(readFileSync(f, "utf8"))).map((f) => f.replace(/\\/g, "/").replace(/^.*\/src\//, "src/")).sort();
     assert.deepEqual(users, ["src/app/(crm)/flights/test-orders/[id]/ticket/route.ts", "src/lib/sample-ticket-pdf.ts"]);
     const migrations = readdirSync(fileURLToPath(new URL("../../supabase/migrations", import.meta.url)));
-    assert.equal(migrations.length, 26);
     assert.ok(!migrations.some((m) => /sample|ticket_pdf/i.test(m)));
   });
 

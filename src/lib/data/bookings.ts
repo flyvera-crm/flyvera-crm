@@ -5,6 +5,7 @@
 import { cache } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Booking, BookingStatus, PaymentMethod, QuoteItemType, RefundCategory, RefundRequest } from "@/types/crm";
+import type { PnrVerificationStatus } from "@/types/ticketing";
 import { createClient } from "@/lib/supabase/server";
 import { getCurrentUser, type AppRole } from "@/lib/auth";
 import { agentName, getTeam, type Team } from "@/lib/data/team";
@@ -45,7 +46,10 @@ export const BOOKING_COLUMNS =
   "reason, reason_category, decision_note, requested_by, approved_by, rejected_by, withdrawn_at, payment_reference, recorded_directly, created_at), " +
   // For the "Issue tickets" step: who's travelling and who holds an issued ticket.
   "pax:passengers!passengers_booking_id_organization_id_fkey(id), " +
-  "tix:tickets!tickets_booking_id_organization_id_fkey(passenger_id, status)";
+  "tix:tickets!tickets_booking_id_organization_id_fkey(passenger_id, status), " +
+  // Airline reservations recorded by Ticketing (PNR records), for search and display. Row Level Security returns
+  // none to roles that may not see travel records. Never invented: only what staff recorded from the supplier.
+  "pnrs:pnr_records!pnr_records_booking_id_organization_id_fkey(record_locator, airline_locator, provider, status, verification_status)";
 
 type One<T> = T | T[] | null;
 const one = <T,>(v: One<T>) => (Array.isArray(v) ? (v[0] ?? null) : v);
@@ -119,6 +123,7 @@ export type BookingRow = {
   }[] | null;
   pax: { id: string }[] | null;
   tix: { passenger_id: string; status: string }[] | null;
+  pnrs?: { record_locator: string; airline_locator: string | null; provider: string; status: string; verification_status: PnrVerificationStatus | null }[] | null;
 };
 
 export type SupplierTxRow = { booking_service_id: string | null; kind: "Payment" | "Refund" | "Credit note"; amount: number | string; occurred_on: string };
@@ -240,6 +245,10 @@ export function mapBooking(
       .map((e) => ({ date: e.occurred_at.slice(0, 10), text: e.body })),
     moneyHidden,
     refundRequests: moneyHidden ? [] : refundRequests,
+    // The booking reference is `id` (FV-…); airline PNRs are kept separately, exactly as recorded.
+    pnrs: ticketsVisible
+      ? (row.pnrs ?? []).map((p) => ({ locator: p.record_locator, airlineLocator: p.airline_locator ?? undefined, provider: p.provider, status: p.status, verification: p.verification_status ?? "Pending" }))
+      : [],
     ticketing: {
       visible: ticketsVisible,
       passengers: (row.pax ?? []).length,

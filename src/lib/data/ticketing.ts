@@ -5,6 +5,7 @@
 // Times on flight legs and PNR deadlines are stored exactly as printed on the itinerary
 // (airport / agency local time, saved with a +00:00 marker) and shown back unchanged.
 import { cache } from "react";
+import { pnrVerifierFor } from "@/lib/pnr-verifiers";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type {
   BookingTicketing,
@@ -14,6 +15,7 @@ import type {
   Pnr,
   PnrProvider,
   PnrStatus,
+  PnrVerification,
   PnrVerificationStatus,
   Segment,
   SegmentStatus,
@@ -173,7 +175,7 @@ export async function loadTicketing(
       : none,
     supabase
       .from("pnr_records")
-      .select("id, record_locator, airline_locator, airline, provider, status, ticketing_deadline, created_at, verification_status, verified_at, verified_by, verification_notes")
+      .select("id, record_locator, airline_locator, airline, provider, status, ticketing_deadline, created_at, verification_status, verification_source, verified_at, verified_by, verification_notes")
       .eq("booking_id", bookingDbId)
       .order("created_at"),
     supabase
@@ -211,6 +213,7 @@ export async function loadTicketing(
       verified_at: string | null;
       verified_by: string | null;
       verification_notes: string | null;
+      verification_source: PnrVerification["source"] | null;
     }[]).map(
       (r): Pnr => ({
         id: r.id,
@@ -220,11 +223,14 @@ export async function loadTicketing(
         provider: r.provider,
         status: r.status,
         ticketingDeadline: r.ticketing_deadline ? localTime(r.ticketing_deadline) : undefined,
+        // The authorised API that can check this PNR, if any (none today: manual supplier verification).
+        apiVerifier: pnrVerifierFor(r.provider)?.name,
         verification: {
           status: r.verification_status ?? "Pending",
           at: r.verified_at ?? undefined,
           by: r.verified_by ? agentName(team, r.verified_by) : undefined,
           notes: r.verification_notes ?? undefined,
+          source: r.verification_source ?? undefined,
         },
       }),
     ),

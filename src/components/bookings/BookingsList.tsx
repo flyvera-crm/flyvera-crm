@@ -6,7 +6,8 @@ import { useRouter } from "next/navigation";
 import type { Booking, BookingStatus } from "@/types/crm";
 import { useBookingData, useBookings } from "@/lib/booking-store";
 import { bookingMoney, paymentState } from "@/lib/booking-rules";
-import { fold } from "@/lib/customer-search";
+import { bookingMatches } from "@/lib/booking-search";
+import { PnrVerificationBadge, VERIFICATION_LABEL } from "@/components/tickets/PnrVerificationBadge";
 import { addDays } from "@/lib/dates";
 import { Card } from "@/components/ui/Card";
 import { Icon, type IconName } from "@/components/icons";
@@ -16,12 +17,7 @@ import { BookingStatusBadge, bookingTotalLabel, PaidBar, PaymentBadge, TimingChi
 type Tab = BookingStatus | "All" | "Overdue";
 const TABS: Tab[] = ["All", "Overdue", "Pending", "Confirmed", "Ticketed", "Completed", "Cancelled"];
 
-function matches(b: Booking, query: string) {
-  const q = fold(query.trim());
-  if (!q) return true;
-  const hay = fold([b.id, b.title, b.destination, b.customerName, b.customerId, b.quoteId ?? "", b.agent, ...b.services.map((s) => s.ref ?? "")].join(" "));
-  return q.split(/\s+/).every((w) => hay.includes(w));
-}
+const matches = bookingMatches;
 
 /** Active trips first (soonest departure on top), then finished/cancelled (most recent first). */
 function sortBookings(a: Booking, b: Booking) {
@@ -194,7 +190,15 @@ export function BookingsList() {
                           {b.title}
                         </Link>
                         <p className="flex items-center gap-1.5 text-xs text-navy-400">
-                          <span className="font-mono">{b.id}</span>
+                          <span className="font-mono" title="Booking reference">{b.id}</span>
+                          {(b.pnrs ?? []).slice(0, 2).map((p) => (
+                            <span key={p.locator} className="inline-flex items-center gap-1">
+                              <span className="rounded bg-navy-50 px-1 font-mono text-[10px] text-navy-600" title={`Airline PNR (${p.provider}, ${p.status})`}>
+                                PNR {p.locator}
+                              </span>
+                              <PnrVerificationBadge status={p.verification} title={`PNR ${p.locator}: ${VERIFICATION_LABEL[p.verification].toLowerCase()}`} />
+                            </span>
+                          ))}
                           <span className="lg:hidden">· {b.customerName}</span>
                           {addedIds.has(b.id) && <span className="rounded bg-gold-500 px-1 text-[10px] font-bold uppercase text-navy-950">New</span>}
                         </p>

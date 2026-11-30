@@ -26,6 +26,7 @@ import {
   validateTicket,
   validateTicketChange,
   validateVerification,
+  PNR_VERIFICATION_RESULTS,
   VERIFY_NOTES_MAX,
   type PassengerFormValues,
   type PassportFormValues,
@@ -38,6 +39,7 @@ import { Modal } from "@/components/ui/Modal";
 import { Field, inputClass } from "@/components/ui/form";
 import { Icon } from "@/components/icons";
 import { cn } from "@/lib/format";
+import type { ApiVerifyResult } from "@/lib/actions/ticketing";
 
 /* ─────────────── shared bits ─────────────── */
 
@@ -353,26 +355,74 @@ export function PnrModal({ pnr, onClose, onSave }: { pnr?: Pnr; onClose: () => v
 
 /* ─────────────── PNR verification ─────────────── */
 
-/** Records the result of checking a PNR with the airline or consolidator (website, phone, portal). */
-export function VerifyPnrModal({ pnr, onClose, onSave }: { pnr: Pnr; onClose: () => void; onSave: SaveFn<VerifyPnrValues> }) {
+/**
+ * Verifies a PNR: through the authorised airline / supplier API when one handles it, otherwise (today) by an
+ * admin or ticketing agent who checked directly with the supplier and records the result. A PNR is never
+ * verified from its format. Separate from the PNR's reservation status and from ticket issue.
+ */
+export function VerifyPnrModal({
+  pnr,
+  onClose,
+  onSave,
+  onApiCheck,
+}: {
+  pnr: Pnr;
+  onClose: () => void;
+  onSave: SaveFn<VerifyPnrValues>;
+  onApiCheck: () => Promise<ApiVerifyResult>;
+}) {
   const [v, setV] = useState<VerifyPnrValues>(emptyVerification);
   const errors = validateVerification(v);
   const { submitted, saving, submit } = useSave(onSave, onClose);
-  const RESULTS: VerifyPnrValues["status"][] = ["Verified", "Not verified"];
+  const [api, setApi] = useState<{ busy: boolean; result: ApiVerifyResult | null }>({ busy: false, result: null });
+  const negative = v.status === "Not found" || v.status === "Failed";
+  const checkWithApi = async () => {
+    setApi({ busy: true, result: null });
+    const result = await onApiCheck().catch(() => ({ ok: false as const, message: "The check couldn't be started. Try again." }));
+    setApi({ busy: false, result });
+  };
 
   return (
     <Modal
       open
       onClose={onClose}
       title={`Verify PNR ${pnr.recordLocator}`}
-      description="Record what the airline or consolidator confirmed. This is separate from the PNR status and from ticket issue."
-      footer={<Footer formId="verify-pnr-form" saving={saving} label="Save result" onClose={onClose} />}
+      description="Confirm the reservation with the supplier or airline. This is separate from the PNR status and from ticket issue."
+      footer={<Footer formId="verify-pnr-form" saving={saving} label="Save manual result" onClose={onClose} />}
     >
       <form id="verify-pnr-form" onSubmit={(e) => submit(e, v, Object.keys(errors).length > 0)} noValidate className="grid gap-4">
+        <section className="rounded-xl border border-navy-100 bg-navy-50/40 p-3 text-sm" aria-label="Supplier or airline API">
+          <p className="font-medium text-navy-800">Supplier or airline API</p>
+          {pnr.apiVerifier ? (
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={checkWithApi}
+                disabled={api.busy}
+                className="rounded-lg bg-navy-900 px-3 py-1.5 text-sm font-semibold text-white hover:bg-navy-800 disabled:opacity-60"
+              >
+                {api.busy ? `Checking with ${pnr.apiVerifier}…` : `Check with ${pnr.apiVerifier}`}
+              </button>
+              <span className="text-xs text-navy-500">The result is recorded automatically, with your name.</span>
+            </div>
+          ) : (
+            <p className="mt-1 font-semibold text-amber-800" data-testid="manual-required">
+              Manual supplier verification required.{" "}
+              <span className="font-normal text-navy-600">
+                No airline or supplier API is connected for {pnr.provider} PNRs. Check {pnr.recordLocator} directly with your ticketing supplier, then
+                record the result below.
+              </span>
+            </p>
+          )}
+          {api.result && (
+            <p className={cn("mt-2 text-sm", api.result.ok ? "text-emerald-700" : "text-amber-800")}>{api.result.message}</p>
+          )}
+        </section>
+
         <fieldset>
-          <legend className="mb-1.5 text-sm font-medium text-navy-700">Result</legend>
-          <div className="grid grid-cols-2 gap-2">
-            {RESULTS.map((s) => (
+          <legend className="mb-1.5 text-sm font-medium text-navy-700">Result of your check with the supplier</legend>
+          <div className="grid grid-cols-3 gap-2">
+            {PNR_VERIFICATION_RESULTS.map((s) => (
               <label
                 key={s}
                 className={cn(
@@ -390,9 +440,15 @@ export function VerifyPnrModal({ pnr, onClose, onSave }: { pnr: Pnr; onClose: ()
         <Field
           id="verifyNotes"
           label="Notes"
-          required={v.status === "Not verified"}
+          required={negative}
           error={submitted ? errors.notes : undefined}
-          hint={v.status === "Not verified" ? "Say why it couldn't be verified." : "How it was checked, e.g. airline website or phone."}
+          hint={
+            v.status === "Not found"
+              ? "Say what the supplier told you, e.g. no reservation with this locator."
+              : v.status === "Failed"
+                ? "Say why the check couldn't be completed, e.g. supplier unreachable."
+                : "How it was checked, e.g. supplier portal, phone or email."
+          }
         >
           <textarea
             id="verifyNotes"
@@ -400,11 +456,15 @@ export function VerifyPnrModal({ pnr, onClose, onSave }: { pnr: Pnr; onClose: ()
             maxLength={VERIFY_NOTES_MAX}
             value={v.notes}
             onChange={(e) => setV({ ...v, notes: e.target.value })}
-            placeholder="e.g. Checked on the Emirates website, 2 passengers confirmed"
+            placeholder="e.g. Confirmed by the supplier's ticketing desk by phone, 2 passengers"
             className={inputClass(submitted && !!errors.notes, "min-h-16 resize-y py-2.5")}
           />
         </Field>
-        <p className="text-xs text-navy-400">Saved with your name and the current time. A later check replaces the result shown here; earlier ones stay in the booking timeline and audit log.</p>
+        <p className="text-xs text-navy-400">
+          Saved as a manual supplier check, with your name and the current time. Only record Verified after the supplier or airline confirmed the
+          reservation: a correct-looking locator is not enough. A later check replaces the result shown here; earlier ones stay in the booking
+          timeline and audit log.
+        </p>
       </form>
     </Modal>
   );

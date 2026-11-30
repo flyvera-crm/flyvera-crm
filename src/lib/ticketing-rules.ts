@@ -18,7 +18,9 @@ export const PASSENGER_TITLES = ["Mr", "Mrs", "Ms", "Mx", "Dr", "Mstr", "Miss"];
 export const DOCUMENT_TYPES: TravelDocumentType[] = ["Passport", "National ID", "Visa", "Residence permit"];
 export const PNR_PROVIDERS: PnrProvider[] = ["Manual", "Amadeus", "Sabre", "Travelport", "NDC", "Airline direct"];
 export const PNR_STATUSES: PnrStatus[] = ["Active", "Ticketed", "Cancelled", "Expired"];
-export const PNR_VERIFICATION_STATUSES: PnrVerificationStatus[] = ["Pending", "Verified", "Not verified"];
+export const PNR_VERIFICATION_STATUSES: PnrVerificationStatus[] = ["Pending", "Verified", "Not found", "Failed"];
+/** The results a check can record (Pending means "not checked yet" and is never chosen). */
+export const PNR_VERIFICATION_RESULTS = ["Verified", "Not found", "Failed"] as const;
 export const CABIN_CLASSES: CabinClass[] = ["Economy", "Premium economy", "Business", "First"];
 export const SEGMENT_STATUSES: SegmentStatus[] = ["Confirmed", "Waitlisted", "Cancelled", "Flown"];
 export const TICKET_CHANGES: Exclude<TicketStatus, "Issued">[] = ["Voided", "Refunded", "Exchanged"];
@@ -140,12 +142,12 @@ export type VerifyPnrValues = {
 
 export const emptyVerification: VerifyPnrValues = { status: "", notes: "" };
 
-/** Same rules as the database function verify_pnr() (migration 23). */
+/** Same rules as the database function verify_pnr() (migrations 23, 27). */
 export function validateVerification(v: VerifyPnrValues) {
   const e: Errors<keyof VerifyPnrValues> = {};
-  if (v.status !== "Verified" && v.status !== "Not verified") e.status = "Choose Verified or Not verified.";
+  if (!(PNR_VERIFICATION_RESULTS as readonly string[]).includes(v.status)) e.status = "Choose Verified, Not found or Failed.";
   const notes = v.notes.trim();
-  if (v.status === "Not verified" && notes.length < 3) e.notes = "Say why the PNR could not be verified.";
+  if ((v.status === "Not found" || v.status === "Failed") && notes.length < 3) e.notes = "Say why the PNR was not verified.";
   else if (notes.length > VERIFY_NOTES_MAX) e.notes = `Notes can be at most ${VERIFY_NOTES_MAX} characters.`;
   return e;
 }

@@ -19,17 +19,15 @@ import { inputClass } from "@/components/ui/form";
 import { Icon } from "@/components/icons";
 import { cn, formatDate, formatMoney } from "@/lib/format";
 import { IssueTicketModal, PassengerModal, PassportModal, PnrModal, SegmentModal, TicketChangeModal, VerifyPnrModal } from "./ticketing-modals";
+import { PnrVerificationBadge } from "./PnrVerificationBadge";
 
 const TICKET_TONE: Record<TicketStatus, BadgeTone> = { Issued: "success", Voided: "neutral", Refunded: "warning", Exchanged: "info" };
 const PNR_TONE: Record<Pnr["status"], BadgeTone> = { Active: "info", Ticketed: "success", Cancelled: "danger", Expired: "neutral" };
-/** Manual verification (separate from the PNR status above and from tickets). */
-const VERIFICATION_TONE: Record<Pnr["verification"]["status"], BadgeTone> = { Pending: "warning", Verified: "success", "Not verified": "danger" };
-const VERIFICATION_LABEL: Record<Pnr["verification"]["status"], string> = { Pending: "Not verified yet", Verified: "Verified", "Not verified": "Not verified" };
 
-/** "Verified 27 Nov 2026 by Leo M. — Checked on the airline website" (or "Not checked yet"). */
+/** "Verified 27 Nov 2026 by Leo M. (Manual supplier check) — Checked on the supplier portal" (or "Not checked yet"). */
 function verificationSummary(v: Pnr["verification"]) {
-  if (v.status === "Pending" || !v.at) return "Not checked with the airline or consolidator yet";
-  return `${v.status} ${formatDate(v.at.slice(0, 10))}${v.by ? ` by ${v.by}` : ""}${v.notes ? ` — ${v.notes}` : ""}`;
+  if (v.status === "Pending" || !v.at) return "Not checked with the supplier or airline yet";
+  return `${v.status} ${formatDate(v.at.slice(0, 10))}${v.by ? ` by ${v.by}` : ""}${v.source ? ` (${v.source})` : ""}${v.notes ? ` — ${v.notes}` : ""}`;
 }
 
 type Dialog =
@@ -172,9 +170,7 @@ export function TicketingPanel({ booking, data, today }: { booking: Booking; dat
                           {r.airline && <span className="font-mono text-xs text-navy-500">{r.airline}</span>}
                           <span className="text-xs text-navy-400">{r.provider}</span>
                           <Badge tone={PNR_TONE[r.status]}>{r.status}</Badge>
-                          <span title={verificationSummary(r.verification)}>
-                            <Badge tone={VERIFICATION_TONE[r.verification.status]}>{VERIFICATION_LABEL[r.verification.status]}</Badge>
-                          </span>
+                          <PnrVerificationBadge status={r.verification.status} title={verificationSummary(r.verification)} />
                           {r.ticketingDeadline && r.status === "Active" && (
                             <span className={cn("text-xs", deadlineSoon ? "font-semibold text-rose-600" : "text-navy-400")}>
                               ticket by {formatLocalDateTime(r.ticketingDeadline)}
@@ -185,9 +181,9 @@ export function TicketingPanel({ booking, data, today }: { booking: Booking; dat
                           <button
                             onClick={() => setDialog({ kind: "verify", pnr: r })}
                             aria-label={`Verify PNR ${r.recordLocator}`}
-                            className="rounded-lg px-2 py-1 text-xs font-semibold text-sky-brand-dark hover:bg-navy-50 hover:text-navy-900"
+                            className="rounded-lg border border-navy-100 px-2.5 py-1.5 text-xs font-semibold text-sky-brand-dark hover:bg-navy-50 hover:text-navy-900"
                           >
-                            Verify
+                            Verify PNR
                           </button>
                         )}
                       </li>
@@ -339,7 +335,8 @@ export function TicketingPanel({ booking, data, today }: { booking: Booking; dat
         <VerifyPnrModal
           pnr={dialog.pnr}
           onClose={() => setDialog(null)}
-          onSave={(v) => run(server.verifyPnr(data.bookingDbId, dialog.pnr.id, v), `PNR ${dialog.pnr.recordLocator}: ${v.status.toLowerCase()}.`)}
+          onSave={(v) => run(server.verifyPnr(data.bookingDbId, dialog.pnr.id, v), `PNR ${dialog.pnr.recordLocator}: ${v.status.toLowerCase()} (manual supplier check).`)}
+          onApiCheck={() => server.verifyPnrWithApi(data.bookingDbId, dialog.pnr.id)}
         />
       )}
       {dialog?.kind === "segment" && (
