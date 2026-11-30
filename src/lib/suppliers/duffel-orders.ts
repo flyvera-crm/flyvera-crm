@@ -209,6 +209,7 @@ export type TestOrderView = {
   paymentStatus: string;
   paymentRequiredBy: string | null;
   availableActions: string[];
+  itineraryAvailable: boolean; // a SAMPLE itinerary PDF can be made (TEST order with flights)
 };
 
 export function testOrderView(row: TestOrderRow, opts: { names?: Map<string, string>; route?: string } = {}): TestOrderView {
@@ -242,5 +243,6 @@ export function testOrderView(row: TestOrderRow, opts: { names?: Map<string, str
     paymentStatus: pay.awaiting_payment === true ? "Awaiting payment (held)" : pay.awaiting_payment === false ? "Paid from Duffel test balance" : "Not stated by Duffel",
     paymentRequiredBy: text(pay.payment_required_by, 40),
     availableActions: (Array.isArray(raw.available_actions) ? raw.available_actions : []).filter((a): a is string => typeof a === "string").slice(0, 6),
+    itineraryAvailable: row.test_mode === true && flights.length > 0,
   };
 }

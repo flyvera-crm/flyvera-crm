@@ -51,6 +51,26 @@ export function TestOrders({ orders }: { orders: TestOrderView[] }) {
                       />
                       <Item label="Duffel allows" value={o.availableActions.length ? o.availableActions.join(", ") : "Not stated by Duffel"} />
                     </dl>
+                    {o.itineraryAvailable && (
+                      <div className="flex flex-wrap items-center gap-2" aria-label="Sample itinerary">
+                        <a
+                          href={`/flights/test-orders/${o.id}/itinerary`}
+                          download
+                          className="inline-flex items-center gap-2 rounded-lg bg-navy-900 px-3 py-2 text-sm font-semibold text-white hover:bg-navy-800"
+                        >
+                          Generate Sample Itinerary PDF
+                        </a>
+                        <a
+                          href={`/flights/test-orders/${o.id}/itinerary?view=1`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="rounded-lg border border-navy-100 bg-white px-3 py-2 text-sm font-medium text-navy-700 hover:bg-navy-50"
+                        >
+                          Preview
+                        </a>
+                        <span className="text-xs text-amber-800">A4 PDF marked &quot;SAMPLE — NOT VALID FOR TRAVEL&quot;. No airline ticket has been issued.</span>
+                      </div>
+                    )}
                     <p className="text-xs text-amber-800">
                       TEST order in Duffel&apos;s test environment. No passenger details are kept in the CRM. For real reservations, use the manual
                       workflow on each booking.
