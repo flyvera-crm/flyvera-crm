@@ -2,46 +2,19 @@
 // PDF is). Flyvera branding: navy, sky blue, white and a touch of gold. Every page carries the banner and a
 // diagonal watermark "SAMPLE — NOT VALID FOR TRAVEL" and the notice "Sandbox data only. No airline ticket
 // has been issued." Only what sampleItinerary() found is printed; nothing is filled in.
-import { degrees, PDFDocument, rgb, StandardFonts, type PDFFont, type PDFPage } from "pdf-lib";
+import { PDFDocument, StandardFonts, type PDFFont, type PDFPage } from "pdf-lib";
 import { siteConfig } from "@/config/site";
+import { A4, BRAND, drawLogo, drawWatermark, longDate as brandDate, money, PLANE, pdfSafe } from "@/lib/pdf-brand";
 import { NOT_PROVIDED, SAMPLE_BANNER, SAMPLE_NOTICE, type ItinerarySegment, type SampleItinerary } from "@/lib/sample-itinerary";
 
-const NAVY = rgb(0.043, 0.122, 0.227); // #0b1f3a
-const NAVY_700 = rgb(0.106, 0.227, 0.388); // #1b3a63
-const NAVY_400 = rgb(0.325, 0.463, 0.671); // #5376ab
-const NAVY_100 = rgb(0.839, 0.882, 0.941); // #d6e1f0
-const NAVY_50 = rgb(0.933, 0.953, 0.98); // #eef3fa
-const SKY = rgb(0.055, 0.647, 0.914); // #0ea5e9
-const SKY_LIGHT = rgb(0.878, 0.949, 0.996); // #e0f2fe
-const GOLD = rgb(0.788, 0.635, 0.153); // #c9a227
-const GOLD_LIGHT = rgb(0.984, 0.965, 0.902); // #fbf6e6
-const WHITE = rgb(1, 1, 1);
-
-const W = 595.28; // A4
-const H = 841.89;
+export { pdfSafe };
+const { NAVY, NAVY_700, NAVY_400, NAVY_100, NAVY_50, SKY, SKY_LIGHT, GOLD, GOLD_LIGHT, WHITE } = BRAND;
+const { W, H } = A4;
 const M = 40;
 const HEADER = 92;
 const BANNER = 30;
 const FOOTER = 54;
-// The Flyvera plane, the same shape as the app's logo (src/components/layout/Logo.tsx), on a 24×24 grid.
-const PLANE =
-  "M21.5 3.2c-.6-.6-1.9-.3-3.2.9l-3.6 3.5-9.2-2.1-1.6 1.6 7.4 4-3.4 3.4-2.6-.4-1.3 1.3 3.3 1.6 1.6 3.3 1.3-1.3-.4-2.6 3.4-3.4 4 7.4 1.6-1.6-2.1-9.2 3.5-3.6c1.2-1.3 1.5-2.6.9-3.2Z";
-
-/** The standard PDF fonts cover Western European text: keep what they can show, simplify the rest. */
-export function pdfSafe(text: string) {
-  return Array.from(text.normalize("NFC"))
-    .map((ch) => {
-      if (/[ -~ -ÿ–—‘’“”•…]/.test(ch)) return ch;
-      if (ch === "→") return ">";
-      const base = ch.normalize("NFD")[0];
-      return /[ -~]/.test(base) ? base : "?";
-    })
-    .join("");
-}
-
-const longDate = (d: string | null) =>
-  d ? new Date(`${d}T00:00:00Z`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }) : NOT_PROVIDED;
-const money = (n: number, cur: string | null) => `${cur ?? ""} ${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`.trim();
+const longDate = (d: string | null) => brandDate(d, NOT_PROVIDED);
 
 /** The PDF, plus every line of text drawn on it (used by the tests to check content and labelling). */
 export async function sampleItineraryPdf(it: SampleItinerary, generatedOn: string): Promise<{ bytes: Uint8Array; lines: string[] }> {
@@ -73,7 +46,7 @@ export async function sampleItineraryPdf(it: SampleItinerary, generatedOn: strin
     while (t.length > 1 && f.widthOfTextAtSize(`${t}…`, size) > max) t = t.slice(0, -1);
     return `${t.trimEnd()}…`;
   };
-  const spaced = (s: string, x: number, yy: number, size: number, f: PDFFont, color: ReturnType<typeof rgb>, gap: number) => {
+  const spaced = (s: string, x: number, yy: number, size: number, f: PDFFont, color: typeof NAVY, gap: number) => {
     lines.push(s);
     let cx = x;
     for (const ch of pdfSafe(s)) {
@@ -81,18 +54,13 @@ export async function sampleItineraryPdf(it: SampleItinerary, generatedOn: strin
       cx += f.widthOfTextAtSize(ch, size) + gap;
     }
   };
-  const logo = (x: number, top: number, size: number, p: PDFPage) => {
-    p.drawSvgPath(`M8 0H${size - 8}Q${size} 0 ${size} 8V${size - 8}Q${size} ${size} ${size - 8} ${size}H8Q0 ${size} 0 ${size - 8}V8Q0 0 8 0Z`, { x, y: top, color: SKY });
-    p.drawSvgPath(PLANE, { x: x + size * 0.21, y: top - size * 0.21, scale: (size * 0.58) / 24, color: WHITE });
-    p.drawCircle({ x: x + size - 1, y: top - 1, size: 4.5, color: GOLD, borderColor: NAVY, borderWidth: 1.5 });
-  };
 
   /** A new page: header, sample banner. Watermark and footer are added once all pages exist. */
   const newPage = () => {
     page = pdf.addPage([W, H]);
     page.drawRectangle({ x: 0, y: H - HEADER, width: W, height: HEADER, color: NAVY });
     page.drawRectangle({ x: 0, y: H - HEADER, width: W, height: 3, color: SKY });
-    logo(M, H - 26, 38, page);
+    drawLogo(page, M, H - 26, 38);
     spaced(siteConfig.name.toUpperCase(), M + 50, H - 46, 18, bold, WHITE, 2.4);
     text(siteConfig.tagline, M + 50, H - 60, 8, font, GOLD);
     right("SAMPLE FLIGHT ITINERARY", W - M, H - 44, 15, bold, WHITE);
@@ -257,12 +225,7 @@ export async function sampleItineraryPdf(it: SampleItinerary, generatedOn: strin
   // ── Watermark and footer on every page ──
   const pages = pdf.getPages();
   pages.forEach((p, i) => {
-    for (const wy of [H * 0.62, H * 0.27]) {
-      const size = 40;
-      const t = pdfSafe(SAMPLE_BANNER);
-      const tw = bold.widthOfTextAtSize(t, size);
-      p.drawText(t, { x: W / 2 - (tw / 2) * Math.cos(Math.PI / 6), y: wy - (tw / 2) * Math.sin(Math.PI / 6), size, font: bold, color: NAVY, opacity: 0.07, rotate: degrees(30) });
-    }
+    drawWatermark(p, bold, SAMPLE_BANNER);
     lines.push(SAMPLE_BANNER);
     p.drawLine({ start: { x: M, y: FOOTER }, end: { x: W - M, y: FOOTER }, thickness: 0.8, color: GOLD });
     text(`${SAMPLE_BANNER}  ·  ${SAMPLE_NOTICE}`, M, FOOTER - 14, 8, bold, NAVY, p);
