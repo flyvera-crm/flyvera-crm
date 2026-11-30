@@ -1,7 +1,7 @@
 # FLYVERA CRM — Going live (production runbook)
 
-**Database status (checked 27 Nov 2026):** the production Supabase project (`flyvera-crm`) and staging
-(`flyvera-crm-staging`) both have **migrations 01–25** applied — see the log in section 3. Every other step
+**Database status (checked 30 Nov 2026):** the production Supabase project (`flyvera-crm`) and staging
+(`flyvera-crm-staging`) both have **migrations 01–26** applied — see the log in section 3. Every other step
 below changes real systems: do them in order, one at a time, and stop if anything looks different from what
 is described. Nothing here is automated.
 
@@ -207,10 +207,18 @@ Always staging first, then production, and only one new migration (or a known se
 |---|---|---|
 | 01–24 | applied (already present on 27 Nov 2026) | applied (already present on 27 Nov 2026) |
 | 25 `ai_flight_requests` | applied 27 Nov 2026 | applied 27 Nov 2026 |
+| 26 `duffel_test_mode` | applied 27 Nov 2026 | applied (both checked 30 Nov 2026) |
 
 Migration 25 was checked on both projects afterwards: the `Flight request` AI action kind,
 `ai_actions.flight_search_id` and its link to flight searches, and the `ai_actions_guard_flight_request`
 trigger exist, and signed-in and anonymous users can't call the guard function directly.
+
+Migration 26 was checked on both projects afterwards: `supplier_search_requests` and `supplier_test_orders`
+exist with Row Level Security on and their read policies and audit triggers; `flight_offers` has
+`test_mode`, `supplier_request_id`, `provider_request_id` and the `flight_offers_duffel_test_only` rule;
+signed-in staff can call `claim_supplier_search()` and anonymous users can't; app users can't write offers,
+test orders or search logs. Both projects had no flight offers, search logs or test orders afterwards. Apply
+it before deploying the Duffel code (commit `899aaa4`), which reads these tables.
 
 ## 4. Passport encryption key (once, before anyone saves a passport)
 In the production **SQL editor** (generate your own random value of 40+ characters; never commit it):
