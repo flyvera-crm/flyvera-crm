@@ -104,3 +104,59 @@ export const duffelSupplier: Pick<FlightSupplier, "name" | "kind" | "testMode"> 
 export function createOrder(body: unknown, opts?: Parameters<typeof duffelRequest>[3]) {
   return duffelRequest("POST", "/air/orders", body, opts);
 }
+
+/**
+ * One startup log line saying WHY Duffel is or isn't connected, without any value: the status code, the
+ * SHAPE of each setting (present / length / which known mistake it looks like) and the names of variables
+ * that mention Duffel (names only, to catch a misspelt name). Never the token or the environment value.
+ */
+export function duffelDiagnostic(env: Record<string, string | undefined> = process.env): string {
+  const status = duffelStatus(env);
+  const code = status.ok
+    ? "configured"
+    : !(env.DUFFEL_ACCESS_TOKEN?.trim() ?? "")
+      ? "no_token"
+      : env.DUFFEL_ENVIRONMENT !== "test"
+        ? "env_not_test"
+        : "not_test_token";
+
+  const raw = env.DUFFEL_ACCESS_TOKEN;
+  const t = raw?.trim() ?? "";
+  const tokenKind = !t
+    ? "absent"
+    : t.startsWith("duffel_test_")
+      ? "duffel_test"
+      : t.startsWith("duffel_live_")
+        ? "duffel_live"
+        : /^DUFFEL_ACCESS_TOKEN\s*=/i.test(t)
+          ? "includes_name"
+          : /^["']/.test(t)
+            ? "quoted"
+            : "other";
+  const tokenPart = raw === undefined ? "token=absent" : `token=present token_len=${t.length} token_kind=${tokenKind} token_outer_space=${raw !== t ? "y" : "n"}`;
+
+  const e = env.DUFFEL_ENVIRONMENT;
+  const et = e?.trim() ?? "";
+  const envKind =
+    e === undefined
+      ? "absent"
+      : e === "test"
+        ? "exact_test"
+        : et === "test"
+          ? "test_with_space_or_newline"
+          : et.toLowerCase() === "test"
+            ? "test_wrong_case"
+            : /^["']test["']$/i.test(et)
+              ? "quoted_test"
+              : /^DUFFEL_ENVIRONMENT\s*=/i.test(et)
+                ? "includes_name"
+                : "other";
+  const envPart = e === undefined ? "env=absent" : `env=present env_len=${e.length} env_kind=${envKind}`;
+
+  const names = Object.keys(env)
+    .filter((n) => /duffel/i.test(n))
+    .map((n) => n.replace(/[^A-Za-z0-9_]/g, "?").slice(0, 40))
+    .sort()
+    .slice(0, 6);
+  return `duffel-config status=${code} ${tokenPart} ${envPart} names=${names.length ? names.join(",") : "none"}`;
+}

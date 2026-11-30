@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createOfferRequest, duffelRequest, duffelStatus, getOffer } from "@/lib/suppliers/duffel";
+import { createOfferRequest, duffelDiagnostic, duffelRequest, duffelStatus, getOffer } from "@/lib/suppliers/duffel";
 import { duffelErrorLog, duffelErrorMessage, mapDuffelOffer, MAX_STORED_OFFERS, offerRequestFromSearch, offerView, priceCheck } from "@/lib/suppliers/duffel-map";
 import { supplierOfferProblems } from "@/lib/flight-suppliers";
 
@@ -352,5 +352,44 @@ describe("Phase B: offer details and price check", () => {
     assert.match(ui, /Price changed: was \{money\(outcome\.before\.total, outcome\.before\.currency\)\}, now \{money\(outcome\.now\.total, outcome\.now\.currency\)\}/);
     assert.match(ui, /a successful check doesn&apos;t guarantee the offer when booking, so booking always checks again\./);
     assert.ok(!/createOrder|air\/orders/i.test(ui), "still no booking in Phase B");
+  });
+});
+
+describe("startup diagnostic: why Duffel is or isn't connected, never a value", () => {
+  const T = "duffel_test_FAKEVALUE0123456789";
+  const line = (env) => duffelDiagnostic(env);
+
+  it("reports the status code and the shape of each setting", () => {
+    assert.equal(line({ DUFFEL_ACCESS_TOKEN: T, DUFFEL_ENVIRONMENT: "test" }), `duffel-config status=configured token=present token_len=${T.length} token_kind=duffel_test token_outer_space=n env=present env_len=4 env_kind=exact_test names=DUFFEL_ACCESS_TOKEN,DUFFEL_ENVIRONMENT`);
+    assert.equal(line({}), "duffel-config status=no_token token=absent env=absent names=none");
+  });
+
+  it("names each common mistake", () => {
+    assert.match(line({ DUFFEL_ACCESS_TOKEN: T, DUFFEL_ENVIRONMENT: "test\n" }), /status=env_not_test .* env_len=5 env_kind=test_with_space_or_newline/);
+    assert.match(line({ DUFFEL_ACCESS_TOKEN: T, DUFFEL_ENVIRONMENT: "Test" }), /env_kind=test_wrong_case/);
+    assert.match(line({ DUFFEL_ACCESS_TOKEN: T, DUFFEL_ENVIRONMENT: '"test"' }), /env_kind=quoted_test/);
+    assert.match(line({ DUFFEL_ACCESS_TOKEN: T, DUFFEL_ENVIRONMENT: "DUFFEL_ENVIRONMENT=test" }), /env_kind=includes_name/);
+    assert.match(line({ DUFFEL_ACCESS_TOKEN: `DUFFEL_ACCESS_TOKEN=${T}`, DUFFEL_ENVIRONMENT: "test" }), /status=not_test_token .* token_kind=includes_name/);
+    assert.match(line({ DUFFEL_ACCESS_TOKEN: `"${T}"`, DUFFEL_ENVIRONMENT: "test" }), /token_kind=quoted/);
+    assert.match(line({ DUFFEL_ACCESS_TOKEN: "duffel_live_X", DUFFEL_ENVIRONMENT: "test" }), /status=not_test_token .* token_kind=duffel_live/);
+    assert.match(line({ DUFFEL_ACCESS_TOKEN: ` ${T} `, DUFFEL_ENVIRONMENT: "test" }), /status=configured .* token_outer_space=y/);
+    assert.match(line({ DUFFEL_ACCES_TOKEN: T, DUFFEL_ENVIRONMENT: "test" }), /status=no_token token=absent .* names=DUFFEL_ACCES_TOKEN,DUFFEL_ENVIRONMENT/, "a misspelt name shows up by name");
+  });
+
+  it("never contains the token or the environment value, whatever was pasted where", () => {
+    for (const env of [
+      { DUFFEL_ACCESS_TOKEN: T, DUFFEL_ENVIRONMENT: "test" },
+      { DUFFEL_ACCESS_TOKEN: `DUFFEL_ACCESS_TOKEN=${T}`, DUFFEL_ENVIRONMENT: T },
+      { DUFFEL_ACCESS_TOKEN: "secret-not-a-token-ABCDEFGH", DUFFEL_ENVIRONMENT: "production-SECRETISH" },
+    ]) {
+      const l = line(env);
+      for (const v of [T, "FAKEVALUE", "secret-not-a-token", "ABCDEFGH", "SECRETISH"]) assert.ok(!l.includes(v), `${v} leaked`);
+    }
+  });
+
+  it("is logged once when the server starts, and nothing else about Duffel is logged there", () => {
+    const src = read("src/instrumentation.ts");
+    assert.match(src, /const \{ duffelDiagnostic \} = await import\("@\/lib\/suppliers\/duffel"\);\n  console\.info\(duffelDiagnostic\(\)\);/);
+    assert.ok(!/DUFFEL_ACCESS_TOKEN|process\.env\.DUFFEL/.test(src), "instrumentation never reads the values itself");
   });
 });
