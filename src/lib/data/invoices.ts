@@ -112,17 +112,20 @@ function mapInvoice(row: InvoiceRow, refunds: RefundRow[]): Invoice {
   };
 }
 
-async function loadInvoices(supabase: SupabaseClient, organizationId: string, filter?: { id?: string }) {
+async function loadInvoices(supabase: SupabaseClient, organizationId: string, filter?: { id?: string; bookingId?: string }) {
   let query = supabase.from("invoices").select(INVOICE_COLUMNS).eq("organization_id", organizationId);
   if (filter?.id) query = query.eq("id", filter.id);
+  if (filter?.bookingId) query = query.eq("booking_id", filter.bookingId);
+  // Refunds only matter for the invoices' own bookings.
+  let refundQuery = supabase
+    .from("refunds")
+    .select("booking_id, sequence_no, amount, method, paid_on")
+    .eq("organization_id", organizationId)
+    .eq("status", "Paid");
+  if (filter?.bookingId) refundQuery = refundQuery.eq("booking_id", filter.bookingId);
   const [res, refunds] = await Promise.all([
     query.order("created_at", { ascending: false }).limit(5000).overrideTypes<InvoiceRow[], { merge: false }>(),
-    supabase
-      .from("refunds")
-      .select("booking_id, sequence_no, amount, method, paid_on")
-      .eq("organization_id", organizationId)
-      .eq("status", "Paid")
-      .overrideTypes<RefundRow[], { merge: false }>(),
+    refundQuery.overrideTypes<RefundRow[], { merge: false }>(),
   ]);
   if (res.error) throw new Error(`Couldn't load invoices: ${res.error.message}`);
   return (res.data ?? []).map((row) => mapInvoice(row, refunds.data ?? []));
@@ -137,6 +140,15 @@ export const getInvoices = cache(async (): Promise<{ invoices: Invoice[]; access
   return { invoices: await loadInvoices(supabase, user.membership.organizationId), access };
 });
 
+/** The invoices on one booking (by its database id), newest first. Cached per request. */
+export const getBookingInvoices = cache(async (bookingDbId: string): Promise<{ invoices: Invoice[]; access: InvoiceAccess }> => {
+  const user = await getCurrentUser();
+  const access = invoiceAccess(user.membership?.role);
+  if (!user.membership || !access.canView) return { invoices: [], access };
+  const supabase = await createClient();
+  return { invoices: await loadInvoices(supabase, user.membership.organizationId, { bookingId: bookingDbId }), access };
+});
+
 /** One invoice with its history (timeline lines about invoices on its booking). */
 export const getInvoice = cache(async (id: string) => {
   const user = await getCurrentUser();
@@ -145,13 +157,16 @@ export const getInvoice = cache(async (id: string) => {
   const supabase = await createClient();
   const [invoice] = await loadInvoices(supabase, user.membership.organizationId, { id });
   if (!invoice) return null;
-  const { data: events } = await supabase
-    .from("booking_events")
-    .select("body, occurred_at")
-    .eq("booking_id", invoice.bookingDbId)
-    .or("body.ilike.invoice%,body.ilike.service fee%")
-    .order("occurred_at");
+  // Both depend only on the invoice's booking, so they run together.
+  const [{ data: events }, { data: bookingRow }] = await Promise.all([
+    supabase
+      .from("booking_events")
+      .select("body, occurred_at")
+      .eq("booking_id", invoice.bookingDbId)
+      .or("body.ilike.invoice%,body.ilike.service fee%")
+      .order("occurred_at"),
+    supabase.from("bookings").select("created_at").eq("id", invoice.bookingDbId).maybeSingle(),
+  ]);
   const history: InvoiceHistoryLine[] = (events ?? []).map((e) => ({ date: (e.occurred_at as string).slice(0, 10), text: e.body as string }));
-  const { data: bookingRow } = await supabase.from("bookings").select("created_at").eq("id", invoice.bookingDbId).maybeSingle();
   return { invoice, history, access, bookingCreated: ((bookingRow?.created_at as string | undefined) ?? invoice.created).slice(0, 10) };
 });

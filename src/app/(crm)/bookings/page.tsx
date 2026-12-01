@@ -3,12 +3,15 @@ import Link from "next/link";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Icon } from "@/components/icons";
 import { BookingsList } from "@/components/bookings/BookingsList";
-import { getBookingData } from "@/lib/data/bookings";
+import { bookingAccess } from "@/lib/data/bookings";
+import { getCurrentUser } from "@/lib/auth";
 
 export const metadata: Metadata = { title: "Bookings" };
 
 export default async function BookingsPage() {
-  const { access } = await getBookingData();
+  // Bookings are loaded once by the CRM layout; here we only need the role check (no extra queries).
+  const user = await getCurrentUser();
+  const access = bookingAccess(user.membership?.role, user.id);
   return (
     <>
       <PageHeader

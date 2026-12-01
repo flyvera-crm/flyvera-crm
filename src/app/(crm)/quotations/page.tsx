@@ -4,15 +4,16 @@ import { PageHeader } from "@/components/ui/PageHeader";
 import { Icon } from "@/components/icons";
 import { QuotationsList } from "@/components/quotations/QuotationsList";
 import { QuotationsNoAccess } from "@/components/quotations/QuotationsNoAccess";
-import { getQuoteData } from "@/lib/data/quotations";
+import { quoteRoleAccess } from "@/lib/data/quotations";
 import { getCurrentUser } from "@/lib/auth";
 import { ArchivedListButton } from "@/components/archive/ArchiveControls";
 
 export const metadata: Metadata = { title: "Quotations" };
 
 export default async function QuotationsPage() {
-  // Quotations are loaded once by the CRM layout (cached per request); here we only need the access check.
-  const [{ access }, user] = await Promise.all([getQuoteData(), getCurrentUser()]);
+  // Quotations are loaded once by the CRM layout; here we only need the role check (no extra queries).
+  const user = await getCurrentUser();
+  const access = quoteRoleAccess(user.membership?.role);
   const isAdmin = user.membership?.role === "admin";
   if (!access.canView) return <QuotationsNoAccess />;
 

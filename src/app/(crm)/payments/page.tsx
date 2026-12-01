@@ -3,13 +3,15 @@ import { PageHeader } from "@/components/ui/PageHeader";
 import { Card } from "@/components/ui/Card";
 import { Icon } from "@/components/icons";
 import { PaymentsWorkspace } from "@/components/payments/PaymentsWorkspace";
-import { getBookingData } from "@/lib/data/bookings";
+import { bookingAccess } from "@/lib/data/bookings";
+import { getCurrentUser } from "@/lib/auth";
 
 export const metadata: Metadata = { title: "Payments" };
 
 export default async function PaymentsPage() {
-  // Bookings (with payments) are loaded once by the CRM layout; here we only need the access check.
-  const { access } = await getBookingData();
+  // Bookings (with payments) are loaded once by the CRM layout; here we only need the role check (no extra queries).
+  const user = await getCurrentUser();
+  const access = bookingAccess(user.membership?.role, user.id);
   const header = (
     <PageHeader eyebrow="Operations" title="Payments" description="Money in from customers, refunds, and what you owe suppliers." />
   );

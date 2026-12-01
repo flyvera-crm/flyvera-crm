@@ -306,6 +306,24 @@ export async function loadBooking(supabase: SupabaseClient, dbId: string): Promi
   return mapBooking(data, team, supplier, !access.canSeeMoney, ticketsVisible(user.membership?.role));
 }
 
+/**
+ * One booking's database id and title, by its code (FV-10001), or null when this user can't see it.
+ * A single small row: booking pages use it instead of loading every booking. Cached per request.
+ */
+export const getBookingRef = cache(async (code: string): Promise<{ dbId: string; code: string; title: string } | null> => {
+  const user = await getCurrentUser();
+  const membership = user.membership;
+  if (!membership) return null;
+  const supabase = await createClient();
+  const { data } = await supabase
+    .from("bookings")
+    .select("id, code, title")
+    .eq("organization_id", membership.organizationId)
+    .eq("code", code)
+    .maybeSingle<{ id: string; code: string; title: string }>();
+  return data ? { dbId: data.id, code: data.code, title: data.title } : null;
+});
+
 /** All bookings the signed-in user may see, plus what they may do. Cached per request. */
 export const getBookingData = cache(async (): Promise<{ bookings: Booking[]; access: BookingAccess }> => {
   const user = await getCurrentUser();

@@ -66,6 +66,12 @@ export type QuoteRow = {
 const VIEW_ROLES: AppRole[] = ["admin", "sales_manager", "sales_agent", "ticketing_agent", "finance_manager"];
 const EDIT_ROLES: AppRole[] = ["admin", "sales_manager", "sales_agent"];
 
+/** What a role may do with quotations (same rule as getQuoteData, without loading any quotations). */
+export const quoteRoleAccess = (role: AppRole | undefined) => ({
+  canView: Boolean(role && VIEW_ROLES.includes(role)),
+  canEdit: Boolean(role && EDIT_ROLES.includes(role)),
+});
+
 export function mapQuote(row: QuoteRow, team: Team): Quotation {
   const kind = row.customer_id ? "customer" : "lead";
   const linkedCode = one(row.customer)?.code ?? one(row.lead)?.code;
@@ -111,6 +117,22 @@ export function mapQuote(row: QuoteRow, team: Team): Quotation {
 }
 
 const NO_ACCESS: QuoteAccess = { canView: false, canEdit: false, agentOptions: [], defaultAgentId: "" };
+
+/** One quotation's code and title (archived ones excluded, as in the list), for page titles. Cached per request. */
+export const getQuoteRef = cache(async (code: string): Promise<{ code: string; title: string } | null> => {
+  const user = await getCurrentUser();
+  const membership = user.membership;
+  if (!membership || !VIEW_ROLES.includes(membership.role)) return null;
+  const supabase = await createClient();
+  const { data } = await supabase
+    .from("quotations")
+    .select("code, title")
+    .eq("organization_id", membership.organizationId)
+    .eq("code", code)
+    .is("deleted_at", null)
+    .maybeSingle<{ code: string; title: string }>();
+  return data ?? null;
+});
 
 /** All quotations the signed-in user may see (archived ones excluded), plus what they may do. Cached per request. */
 export const getQuoteData = cache(async (): Promise<{ quotes: Quotation[]; access: QuoteAccess }> => {

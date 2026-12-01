@@ -6,18 +6,18 @@ import { LeadsProvider } from "@/components/leads/LeadsProvider";
 import { AddLeadButton } from "@/components/leads/AddLeadButton";
 import { LeadSummary } from "@/components/leads/LeadSummary";
 import { LeadsWorkspace } from "@/components/leads/LeadsWorkspace";
-import { getLeadData } from "@/lib/data/leads";
+import { canViewLeads } from "@/lib/data/leads";
 import { getCurrentUser } from "@/lib/auth";
 import { ArchivedListButton } from "@/components/archive/ArchiveControls";
 
 export const metadata: Metadata = { title: "Leads" };
 
 export default async function LeadsPage() {
-  // Leads themselves are loaded once by the CRM layout (cached per request); here we only need the access check.
-  const [{ access }, user] = await Promise.all([getLeadData(), getCurrentUser()]);
+  // Leads are loaded once by the CRM layout; here we only need the role check (no extra queries).
+  const user = await getCurrentUser();
   const isAdmin = user.membership?.role === "admin";
 
-  if (!access.canView) {
+  if (!canViewLeads(user.membership?.role)) {
     return (
       <>
         <PageHeader eyebrow="Sales & Clients" title="Leads" description="Track enquiries from first contact to confirmed booking." />

@@ -36,11 +36,12 @@ export const getDashboardFeed = cache(async (): Promise<DashboardFeed> => {
   const money = MONEY_ROLES.includes(role);
   const leads = LEAD_ROLES.includes(role);
   const supabase = await createClient();
-  const team = await getTeam();
 
   // Segment times are the airport's local clock stored as +00:00, so a day either side covers every
   // visitor's "today"; the browser trims to the exact 7-day window.
-  const [segmentsRes, eventsRes, leadRes] = await Promise.all([
+  // The team (for names) loads alongside the feed queries, not before them.
+  const [team, segmentsRes, eventsRes, leadRes] = await Promise.all([
+    getTeam(),
     supabase
       .from("booking_segments")
       .select("booking_id, marketing_carrier, flight_number, origin, destination, departs_at, status")

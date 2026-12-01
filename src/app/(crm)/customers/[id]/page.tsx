@@ -1,16 +1,14 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { CustomerProfile } from "@/components/customers/CustomerProfile";
-import { getCustomerData } from "@/lib/data/customers";
+import { getCustomerName } from "@/lib/data/customers";
 import { getInvoices } from "@/lib/data/invoices";
 
-// Customers come from Supabase. getCustomerData() is cached per request, so this
-// shares the query the CRM layout already ran.
+// The customer comes from the CRM layout's shared list; the title needs only their name (one small row).
 export async function generateMetadata({ params }: PageProps<"/customers/[id]">): Promise<Metadata> {
   const { id } = await params;
-  const { customers } = await getCustomerData();
-  const customer = customers.find((c) => c.id === id);
-  return { title: customer ? customer.name : "Customer profile" };
+  const name = /^CU-\d+$/.test(id) ? await getCustomerName(id) : null;
+  return { title: name ?? "Customer profile" };
 }
 
 export default async function CustomerProfilePage({ params }: PageProps<"/customers/[id]">) {

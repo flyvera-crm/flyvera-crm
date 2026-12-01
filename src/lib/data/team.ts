@@ -31,10 +31,13 @@ export const getTeam = cache(async (): Promise<Team> => {
   const supabase = await createClient();
   const orgId = membership.organizationId;
 
-  const { data: memberRows } = await supabase
-    .from("organization_members")
-    .select("user_id, role, status")
-    .eq("organization_id", orgId);
+  // A sales manager's team list doesn't depend on the members, so it loads alongside them.
+  const [{ data: memberRows }, { data: teamRows }] = await Promise.all([
+    supabase.from("organization_members").select("user_id, role, status").eq("organization_id", orgId),
+    membership.role === "sales_manager"
+      ? supabase.from("team_members").select("team_id, user_id, is_manager").eq("organization_id", orgId)
+      : Promise.resolve({ data: null }),
+  ]);
   const members = (memberRows ?? []) as { user_id: string; role: AppRole; status: string }[];
 
   const ids = members.map((m) => m.user_id);
@@ -52,10 +55,6 @@ export const getTeam = cache(async (): Promise<Team> => {
   if (membership.role === "sales_agent") {
     allowed = new Set([user.id]);
   } else if (membership.role === "sales_manager") {
-    const { data: teamRows } = await supabase
-      .from("team_members")
-      .select("team_id, user_id, is_manager")
-      .eq("organization_id", orgId);
     const rows = (teamRows ?? []) as { team_id: string; user_id: string; is_manager: boolean }[];
     const managed = new Set(rows.filter((t) => t.user_id === user.id && t.is_manager).map((t) => t.team_id));
     allowed = new Set([user.id, ...rows.filter((t) => managed.has(t.team_id)).map((t) => t.user_id)]);

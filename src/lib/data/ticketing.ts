@@ -30,6 +30,7 @@ import type {
 import { createClient } from "@/lib/supabase/server";
 import { getCurrentUser, type AppRole } from "@/lib/auth";
 import { agentName, getTeam } from "@/lib/data/team";
+import { getBookingRef } from "@/lib/data/bookings";
 
 const PASSENGER_ROLES: AppRole[] = ["admin", "ticketing_agent", "sales_manager", "sales_agent"];
 const TICKET_ROLES: AppRole[] = ["admin", "ticketing_agent", "finance_manager", "sales_manager", "sales_agent"];
@@ -150,16 +151,9 @@ export const getBookingTicketing = cache(async (bookingCode: string): Promise<Bo
   const membership = user.membership;
   if (!membership) return null;
   const access = ticketingAccess(membership.role);
-  const supabase = await createClient();
-
-  const { data: booking } = await supabase
-    .from("bookings")
-    .select("id")
-    .eq("organization_id", membership.organizationId)
-    .eq("code", bookingCode)
-    .maybeSingle();
+  const [supabase, booking] = await Promise.all([createClient(), getBookingRef(bookingCode)]);
   if (!booking) return null;
-  return loadTicketing(supabase, booking.id as string, membership.organizationId, access);
+  return loadTicketing(supabase, booking.dbId, membership.organizationId, access);
 });
 
 export async function loadTicketing(

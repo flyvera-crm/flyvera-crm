@@ -101,6 +101,22 @@ const NO_ACCESS: CustomerAccess = {
   defaultAgentId: "",
 };
 
+/** One customer's name by code (archived ones excluded, as in the list), for page titles. Cached per request. */
+export const getCustomerName = cache(async (code: string): Promise<string | null> => {
+  const user = await getCurrentUser();
+  const membership = user.membership;
+  if (!membership) return null;
+  const supabase = await createClient();
+  const { data } = await supabase
+    .from("customers")
+    .select("first_name, last_name")
+    .eq("organization_id", membership.organizationId)
+    .eq("code", code)
+    .is("deleted_at", null)
+    .maybeSingle<{ first_name: string; last_name: string }>();
+  return data ? `${data.first_name} ${data.last_name}` : null;
+});
+
 /** All customers the signed-in user may see (archived ones excluded), plus what they may do. Cached per request. */
 export const getCustomerData = cache(async (): Promise<{ customers: Customer[]; access: CustomerAccess }> => {
   const user = await getCurrentUser();

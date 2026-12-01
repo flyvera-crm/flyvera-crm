@@ -2,21 +2,20 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { QuoteView } from "@/components/quotations/QuoteView";
 import { QuotationsNoAccess } from "@/components/quotations/QuotationsNoAccess";
-import { getQuoteData } from "@/lib/data/quotations";
+import { getQuoteRef, quoteRoleAccess } from "@/lib/data/quotations";
+import { getCurrentUser } from "@/lib/auth";
 
-// Quotations come from Supabase. getQuoteData() is cached per request, so this
-// shares the query the CRM layout already ran.
+// The quotation comes from the CRM layout's shared list; here we only need a title and the role check.
 export async function generateMetadata({ params }: PageProps<"/quotations/[id]">): Promise<Metadata> {
   const { id } = await params;
-  const { quotes } = await getQuoteData();
-  const q = quotes.find((x) => x.id === id);
-  return { title: q ? `${q.id} · ${q.title}` : `Quotation ${id}` };
+  const q = /^QT-\d+$/.test(id) ? await getQuoteRef(id) : null;
+  return { title: q ? `${q.code} · ${q.title}` : `Quotation ${id}` };
 }
 
 export default async function QuotationPage({ params }: PageProps<"/quotations/[id]">) {
   const { id } = await params;
   if (!/^QT-\d+$/.test(id)) notFound();
-  const { access } = await getQuoteData();
+  const access = quoteRoleAccess((await getCurrentUser()).membership?.role);
   if (!access.canView) return <QuotationsNoAccess />;
   return <QuoteView id={id} />;
 }

@@ -54,6 +54,9 @@ export type LeadRow = {
 const VIEW_ROLES: AppRole[] = ["admin", "support_agent", "sales_manager", "sales_agent"];
 const EDIT_ROLES: AppRole[] = ["admin", "sales_manager", "sales_agent"];
 
+/** Whether a role works with leads at all (same rule as getLeadData, without loading any leads). */
+export const canViewLeads = (role: AppRole | undefined) => Boolean(role && VIEW_ROLES.includes(role));
+
 export function mapLead(row: LeadRow, team: Team): Lead {
   const customer = Array.isArray(row.customer) ? row.customer[0] : row.customer;
   return {
