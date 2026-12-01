@@ -155,8 +155,20 @@ export async function itineraryPdf(it: ItineraryPdfInput, generatedOn: string): 
 
   // ── Flights ──
   heading(`Flights (${it.segments.length})`);
+  // Airports picked from the list read "DXB – Dubai International Airport, United Arab Emirates": up to two
+  // lines each side, between the card edge and the route line in the middle.
+  const PLACE_SIZE = 10;
+  const PLACE_LINE = 12;
+  const PLACE_W = 205;
+  const placeLines = (s: string) => {
+    const ls = wrap(s || NOT_PROVIDED, PLACE_W, PLACE_SIZE, bold);
+    return ls.length <= 2 ? ls : [ls[0], fit(ls.slice(1).join(" "), PLACE_W, PLACE_SIZE, bold)];
+  };
   const segmentCard = (g: ItinerarySegment, n: number) => {
-    const cardH = 128;
+    const fromLines = placeLines(g.from);
+    const toLines = placeLines(g.to);
+    const extra = (Math.max(fromLines.length, toLines.length) - 1) * PLACE_LINE;
+    const cardH = 128 + extra;
     need(cardH + 10);
     const top = y;
     const x0 = M;
@@ -181,13 +193,12 @@ export async function itineraryPdf(it: ItineraryPdfInput, generatedOn: string): 
     const timeY = top - 54;
     text(g.departTime ?? "--:--", colL, timeY, 22, bold, NAVY);
     right(g.arriveTime ?? "--:--", colR, timeY, 22, bold, NAVY);
-    const placeW = 180;
-    text(fit(g.from || NOT_PROVIDED, placeW, 11, bold), colL, timeY - 17, 11, bold, SKY);
-    right(fit(g.to || NOT_PROVIDED, placeW, 11, bold), colR, timeY - 17, 11, bold, SKY);
-    text(`Departs ${itineraryDate(g.departDate)}`, colL, timeY - 30, 8.5, bold, NAVY_700);
-    right(`Arrives ${itineraryDate(g.arriveDate)}`, colR, timeY - 30, 8.5, bold, NAVY_700);
-    if (!g.departTime) text("Departure time not provided", colL, timeY - 41, 7, font, NAVY_400);
-    if (!g.arriveTime) right("Arrival time not provided", colR, timeY - 41, 7, font, NAVY_400);
+    fromLines.forEach((l, k) => text(l, colL, timeY - 17 - k * PLACE_LINE, PLACE_SIZE, bold, SKY));
+    toLines.forEach((l, k) => right(l, colR, timeY - 17 - k * PLACE_LINE, PLACE_SIZE, bold, SKY));
+    text(`Departs ${itineraryDate(g.departDate)}`, colL, timeY - 30 - extra, 8.5, bold, NAVY_700);
+    right(`Arrives ${itineraryDate(g.arriveDate)}`, colR, timeY - 30 - extra, 8.5, bold, NAVY_700);
+    if (!g.departTime) text("Departure time not provided", colL, timeY - 41 - extra, 7, font, NAVY_400);
+    if (!g.arriveTime) right("Arrival time not provided", colR, timeY - 41 - extra, 7, font, NAVY_400);
     // The route line with the plane in the middle
     const lx1 = colL + 190;
     const lx2 = colR - 190;

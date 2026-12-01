@@ -28,6 +28,7 @@ import { Icon } from "@/components/icons";
 import { useToast } from "@/components/ui/Toast";
 import { cn } from "@/lib/format";
 import { ItineraryView } from "./ItineraryView";
+import { AirportInput } from "./AirportInput";
 
 const STOP_OPTIONS: { value: string; label: string }[] = [
   { value: "", label: "Not specified" },
@@ -208,8 +209,8 @@ export function ItineraryEditor({ itinerary }: { itinerary: ManualItinerary | nu
                       ))}
                     </select>
                   </Field>
-                  {text(`seg${i}-from`, "Departure airport", s.from, (v) => setSeg(i, "from", v), segErr(i, "from"), { required: true, placeholder: "DXB Dubai International", className: "lg:col-span-2" })}
-                  {text(`seg${i}-to`, "Arrival airport", s.to, (v) => setSeg(i, "to", v), segErr(i, "to"), { required: true, placeholder: "JFK New York", className: "lg:col-span-2" })}
+                  <AirportInput id={`seg${i}-from`} label="Departure airport" value={s.from} onChange={(v) => setSeg(i, "from", v)} error={segErr(i, "from")} required placeholder="Airport, city or code, e.g. Dubai or DXB" className="lg:col-span-2" />
+                  <AirportInput id={`seg${i}-to`} label="Arrival airport" value={s.to} onChange={(v) => setSeg(i, "to", v)} error={segErr(i, "to")} required placeholder="Airport, city or code, e.g. London or LHR" className="lg:col-span-2" />
                   {text(`seg${i}-ddate`, "Departure date", s.departDate, (v) => setSeg(i, "departDate", v), segErr(i, "departDate"), { required: true, type: "date" })}
                   {text(`seg${i}-dtime`, "Departure time", s.departTime, (v) => setSeg(i, "departTime", v), segErr(i, "departTime"), { type: "time", hint: "Local time" })}
                   {text(`seg${i}-adate`, "Arrival date", s.arriveDate, (v) => setSeg(i, "arriveDate", v), segErr(i, "arriveDate"), { type: "date" })}

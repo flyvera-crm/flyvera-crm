@@ -90,13 +90,13 @@ export function ItineraryView({ it }: { it: ItineraryViewData }) {
             <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 px-4 py-3">
               <div className="min-w-0">
                 <p className="text-xl font-bold tabular-nums text-navy-900">{s.departTime ?? "--:--"}</p>
-                <p className="truncate text-sm font-semibold text-sky-brand-dark">{s.from || NOT_PROVIDED}</p>
+                <p className="break-words text-sm font-semibold text-sky-brand-dark">{s.from || NOT_PROVIDED}</p>
                 <p className="text-xs text-navy-500">Departs {itineraryDate(s.departDate)}</p>
               </div>
               <Icon name="plane" size={18} className="text-sky-brand" />
               <div className="min-w-0 text-right">
                 <p className="text-xl font-bold tabular-nums text-navy-900">{s.arriveTime ?? "--:--"}</p>
-                <p className="truncate text-sm font-semibold text-sky-brand-dark">{s.to || NOT_PROVIDED}</p>
+                <p className="break-words text-sm font-semibold text-sky-brand-dark">{s.to || NOT_PROVIDED}</p>
                 <p className="text-xs text-navy-500">Arrives {itineraryDate(s.arriveDate)}</p>
               </div>
             </div>
