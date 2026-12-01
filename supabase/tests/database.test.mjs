@@ -58,9 +58,9 @@ before(async () => {
 
 // ═════════════════════════════════════════════════════════════════════════════
 describe("1 · Migrations & structure", () => {
-  it("applies all 27 migrations in order on an empty database", () => {
+  it("applies all 29 migrations in order on an empty database", () => {
     const files = migrationFiles();
-    assert.equal(files.length, 27);
+    assert.equal(files.length, 29);
     assert.deepEqual(files, [...files].sort());
   });
 
@@ -2424,5 +2424,152 @@ describe("28 · PNR verification results, source and API path (migration 27)", (
       assert.equal((await q("select status from pnr_records where id = $1", [pnr.id]))[0].status, pnr.status);
       assert.deepEqual(await tickets(), before);
     });
+  });
+});
+
+// ═════════════════════════════════════════════════════════════════════════════
+describe("29 · Manual itineraries (migration 28)", () => {
+  // Inside one rolled-back transaction: act as a signed-in user, or as the owner (null).
+  const as = async (q, userId) => {
+    await q("reset role");
+    if (userId) {
+      await q("select set_config('request.jwt.claims', $1, true)", [JSON.stringify({ sub: userId, role: "authenticated" })]);
+      await q("set local role authenticated");
+    } else {
+      await q("select set_config('request.jwt.claims', '', true)");
+    }
+  };
+  const seg = (over = {}) => ({ airline: "Emirates", flightNumber: "EK 202", from: "DXB Dubai", to: "JFK New York", departDate: "2027-03-10", departTime: "08:30", arriveDate: "2027-03-10", arriveTime: "14:25", stops: 0, baggage: "2 x 23 kg", ...over });
+  const INSERT = `insert into manual_itineraries (organization_id, journey_type, passenger_name, segments, status, airline_reference)
+                  values ($1, $2, $3, $4::jsonb, coalesce($5, 'Proposed'), $6) returning id, code, status, created_by, updated_by`;
+  const args = (over = {}) => [over.org ?? ORG, over.journey ?? "One-way", over.name ?? "Test Passenger", JSON.stringify(over.segments ?? [seg()]), over.status ?? null, over.ref ?? null];
+  const add = (q, over = {}) => q(INSERT, args(over));
+
+  it("admins and ticketing agents create itineraries: Proposed by default, IT- code, creator stamped", async () => {
+    await asOwner(db, async (q) => {
+      for (const u of [USERS.aisha, USERS.leo]) {
+        await as(q, u.id);
+        const [row] = await add(q);
+        assert.match(row.code, /^IT-\d+$/);
+        assert.equal(row.status, "Proposed");
+        assert.equal(row.created_by, u.id);
+        assert.equal(row.updated_by, u.id);
+      }
+      await as(q, USERS.leo.id);
+      const codes = (await q("select code from manual_itineraries")).map((r) => r.code);
+      assert.equal(codes.length, 2);
+      assert.equal(new Set(codes).size, 2, "codes are unique");
+    });
+  });
+
+  it("other roles can't read or create itineraries, and another agency's admin sees none", async () => {
+    await asOwner(db, async (q) => {
+      await as(q, USERS.leo.id);
+      await add(q);
+      for (const u of [USERS.maya, USERS.sara, USERS.fiona, USERS.sam, USERS.nora]) {
+        await as(q, u.id);
+        assert.equal((await q("select id from manual_itineraries")).length, 0, `${u.name} reads nothing`);
+        await q.fails(INSERT, args(), /row-level security/);
+      }
+    });
+  });
+
+  it("a creator can't pass someone else off as the author", async () => {
+    await asOwner(db, async (q) => {
+      await as(q, USERS.leo.id);
+      const [row] = await q(
+        "insert into manual_itineraries (organization_id, journey_type, passenger_name, segments, created_by) values ($1, 'One-way', 'X', $2::jsonb, $3) returning created_by",
+        [ORG, JSON.stringify([seg()]), USERS.aisha.id],
+      );
+      assert.equal(row.created_by, USERS.leo.id);
+    });
+  });
+
+  it("Confirmed needs the airline booking reference; references and journeys are checked", async () => {
+    await asOwner(db, async (q) => {
+      await as(q, USERS.leo.id);
+      await q.fails(INSERT, args({ status: "Confirmed" }), /confirmed_needs_reference/);
+      const [ok] = await add(q, { status: "Confirmed", ref: "X7K2QP" });
+      assert.equal(ok.status, "Confirmed");
+      await q.fails(INSERT, args({ ref: "ab-12" }), /airline_reference_check/);
+      await q.fails(INSERT, args({ journey: "Round-trip" }), /round_trip_segments/);
+      await q.fails(INSERT, args({ journey: "Multi-city" }), /round_trip_segments/);
+      await q.fails(INSERT, args({ journey: "Open-jaw", segments: [seg(), seg()] }), /journey_type_check/);
+      const [rt] = await add(q, { journey: "Round-trip", segments: [seg(), seg({ from: "JFK New York", to: "DXB Dubai", departDate: "2027-03-20" })] });
+      assert.ok(rt.id);
+    });
+  });
+
+  it("segments hold only the known fields, with required ones present and well formed (no ticket numbers)", async () => {
+    await asOwner(db, async (q) => {
+      await as(q, USERS.leo.id);
+      const noFlightNumber = seg();
+      delete noFlightNumber.flightNumber;
+      const bad = [
+        [],
+        [seg({ ticketNumber: "1762345678901" })],
+        [seg({ pnr: "ABC123" })],
+        [seg({ airline: "" })],
+        [noFlightNumber],
+        [seg({ flightNumber: "flight two" })],
+        [seg({ departDate: "10/03/2027" })],
+        [seg({ departTime: "25:00" })],
+        [seg({ stops: 9 })],
+        [seg({ stops: "1" })],
+        [seg({ baggage: "x".repeat(201) })],
+        Array.from({ length: 17 }, () => seg()),
+      ];
+      for (const segments of bad) await q.fails(INSERT, args({ segments }), /segments_valid/);
+      const [minimal] = await add(q, { segments: [{ airline: "Qatar Airways", flightNumber: "QR1", from: "DOH", to: "LHR", departDate: "2027-05-01" }] });
+      assert.ok(minimal.id, "optional details can be left out (nothing is filled in)");
+      const [{ segments }] = await q("select segments from manual_itineraries where id = $1", [minimal.id]);
+      assert.deepEqual(Object.keys(segments[0]).sort(), ["airline", "departDate", "flightNumber", "from", "to"]);
+    });
+  });
+
+  it("edits keep the code, agency and author, and stamp who changed it", async () => {
+    await asOwner(db, async (q) => {
+      await as(q, USERS.leo.id);
+      const [row] = await add(q);
+      await as(q, USERS.aisha.id);
+      const [after] = await q(
+        "update manual_itineraries set passenger_name = 'Changed', code = 'IT-1', created_by = $2 where id = $1 returning code, created_by, updated_by, organization_id, passenger_name",
+        [row.id, USERS.aisha.id],
+      );
+      assert.deepEqual(after, { code: row.code, created_by: USERS.leo.id, updated_by: USERS.aisha.id, organization_id: ORG, passenger_name: "Changed" });
+      await as(q, USERS.sara.id);
+      assert.equal((await q("update manual_itineraries set passenger_name = 'Nope' where id = $1 returning id", [row.id])).length, 0, "sales can't edit");
+    });
+  });
+
+  it("nobody deletes itineraries, and every change is in the audit log", async () => {
+    await asOwner(db, async (q) => {
+      await as(q, USERS.aisha.id);
+      const [row] = await add(q);
+      await q.fails("delete from manual_itineraries where id = $1", [row.id], /permission denied/);
+      await as(q, null);
+      const log = await q("select action, actor_id from audit_logs where table_name = 'manual_itineraries' and record_id = $1", [row.id]);
+      assert.deepEqual(log, [{ action: "INSERT", actor_id: USERS.aisha.id }]);
+    });
+  });
+
+  it("grants signed-in users table access explicitly (hosted Supabase adds no default grants to new tables)", () => {
+    // These tests run with Supabase's permissive default grants (supabase-shim.sql), which would hide a
+    // missing grant: on staging the app got "permission denied". So check the migrations say it themselves.
+    const sql = migrationFiles()
+      .map((f) => readFileSync(new URL(`../migrations/${f}`, import.meta.url), "utf8"))
+      .join("\n");
+    assert.match(sql, /grant select, insert, update on public\.manual_itineraries to authenticated;/);
+    assert.ok(!/grant[^;]*\bdelete\b[^;]*on public\.manual_itineraries/i.test(sql), "no delete");
+    assert.ok(!/grant[^;]*on public\.manual_itineraries[^;]*\banon\b/i.test(sql), "nothing for anon");
+  });
+
+  it("is kept apart from quotations, bookings, tickets, invoices and supplier test orders", async () => {
+    const fks = await db.query(`
+      select confrelid::regclass::text as target from pg_constraint
+      where conrelid = 'public.manual_itineraries'::regclass and contype = 'f'`);
+    assert.deepEqual([...new Set(fks.rows.map((r) => r.target))].sort(), ["organizations", "profiles"]);
+    const refs = await db.query(`select conrelid::regclass::text as source from pg_constraint where confrelid = 'public.manual_itineraries'::regclass`);
+    assert.deepEqual(refs.rows, [], "no other table points at itineraries");
   });
 });

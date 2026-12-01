@@ -38,6 +38,7 @@ export const navSections: NavSection[] = [
     title: "Operations",
     items: [
       { label: "Flights", href: "/flights", icon: "plane", description: "Turn typed trip requests into flight searches. No live fares until a supplier is connected." },
+      { label: "Itinerary Generator", href: "/itineraries", icon: "route", description: "Type a passenger's flights by hand and download a Flyvera-branded itinerary PDF." },
       { label: "Quotations", href: "/quotations", icon: "document", description: "Build, send and track travel quotations." },
       { label: "Bookings", href: "/bookings", icon: "calendar", description: "All confirmed trips — flights, hotels and packages." },
       { label: "Tickets", href: "/tickets", icon: "ticket", description: "Issued e-tickets, reissues, refunds and voids." },

@@ -209,6 +209,8 @@ Always staging first, then production, and only one new migration (or a known se
 | 25 `ai_flight_requests` | applied 27 Nov 2026 | applied 27 Nov 2026 |
 | 26 `duffel_test_mode` | applied 27 Nov 2026 | applied (both checked 30 Nov 2026) |
 | 27 `pnr_verification_sources` | applied 30 Nov 2026 | applied 30 Nov 2026 |
+| 28 `manual_itineraries` | applied 1 Dec 2026 | applied 1 Dec 2026 |
+| 29 `manual_itineraries_grants` | applied 1 Dec 2026 | applied 1 Dec 2026 |
 
 Migration 25 was checked on both projects afterwards: the `Flight request` AI action kind,
 `ai_actions.flight_search_id` and its link to flight searches, and the `ai_actions_guard_flight_request`
@@ -228,6 +230,15 @@ rules; signed-in staff can call `verify_pnr()` and anonymous users can't; nobody
 connection can call `record_pnr_api_verification()`; the guard and audit triggers are in place. Both projects
 had no PNR records, so no data changed. Apply it before deploying the PNR verification code, which reads
 `verification_source`.
+
+Migrations 28 and 29 (Itinerary Generator) were checked on both projects afterwards: `manual_itineraries`
+exists with Row Level Security on, its three policies (admins and ticketing agents read, create and edit) and
+its four triggers (IT- code, author stamp, updated time, audit). Signed-in users have select, insert and
+update on it, nobody has delete, and anonymous users have nothing. Both projects had no itineraries
+afterwards. Migration 29 exists because hosted Supabase doesn't grant table permissions on new tables
+automatically: without it, staging refused the table with "permission denied". Any future migration that
+creates a table the app uses must grant it to `authenticated` explicitly. Apply both before deploying the
+Itinerary Generator code, which reads and writes `manual_itineraries`.
 
 ## 4. Passport encryption key (once, before anyone saves a passport)
 In the production **SQL editor** (generate your own random value of 40+ characters; never commit it):
