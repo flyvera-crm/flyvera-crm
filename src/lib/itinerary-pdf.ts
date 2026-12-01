@@ -11,6 +11,8 @@ import {
   NOT_PROVIDED,
   PROPOSED_LABEL,
   PROPOSED_NOTICE,
+  priceHeading,
+  priceLabel,
   routeSummary,
   stopsLabel,
   type ItinerarySegment,
@@ -26,7 +28,18 @@ const FOOTER = 54;
 
 export type ItineraryPdfInput = Pick<
   ManualItinerary,
-  "code" | "status" | "journeyType" | "passengerName" | "passengerEmail" | "passengerPhone" | "airlineReference" | "segments" | "notes"
+  | "code"
+  | "status"
+  | "journeyType"
+  | "passengerName"
+  | "passengerEmail"
+  | "passengerPhone"
+  | "airlineReference"
+  | "segments"
+  | "notes"
+  | "contactEmail"
+  | "ticketPrice"
+  | "priceCurrency"
 >;
 
 /** The PDF, plus every line of text drawn on it (used by the tests to check content and labelling). */
@@ -146,6 +159,15 @@ export async function itineraryPdf(it: ItineraryPdfInput, generatedOn: string): 
     { label: "Status", value: proposed ? "Proposed" : "Confirmed", w: inner * 0.2 },
     { label: "Airline booking reference", value: it.airlineReference ?? (proposed ? "Not yet issued" : NOT_PROVIDED), w: inner * 0.38 },
   ]);
+  // Price and contact email: printed only when entered (itineraries saved before them have neither).
+  const price = priceLabel(it.ticketPrice, it.priceCurrency);
+  const contact = it.contactEmail || null;
+  if (price || contact) {
+    boxes([
+      ...(price ? [{ label: priceHeading(it.status), value: price, w: inner * 0.4 }] : []),
+      ...(contact ? [{ label: "Contact email", value: contact, w: price ? inner * 0.6 : inner }] : []),
+    ]);
+  }
   need(14);
   text(fit(`Route: ${routeSummary(it.segments) || NOT_PROVIDED}`, W - 2 * M, 9, bold), M, y, 9, bold, NAVY_700);
   y -= 13;

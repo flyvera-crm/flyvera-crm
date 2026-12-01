@@ -212,6 +212,7 @@ Always staging first, then production, and only one new migration (or a known se
 | 28 `manual_itineraries` | applied 1 Dec 2026 | applied 1 Dec 2026 |
 | 29 `manual_itineraries_grants` | applied 1 Dec 2026 | applied 1 Dec 2026 |
 | 30 `itinerary_return_and_cabin` | applied 1 Dec 2026 | applied 1 Dec 2026 |
+| 31 `itinerary_price_and_contact` | applied 1 Dec 2026 | applied 1 Dec 2026 |
 
 Migration 25 was checked on both projects afterwards: the `Flight request` AI action kind,
 `ai_actions.flight_search_id` and its link to flight searches, and the `ai_actions_guard_flight_request`
@@ -248,6 +249,16 @@ and no other new field; signed-in users can still run the segment check, anonymo
 has delete. Staging had no itineraries; production's two existing itineraries passed the new rules unchanged.
 Apply it before deploying the Return / cabin class code: that code saves a `cabin` field on every flight,
 which the database refuses without this migration.
+
+Migration 31 (Itinerary Generator: ticket price and contact email) adds three optional columns to
+`manual_itineraries`: `contact_email` (null = never set, empty = cleared by the agent, otherwise a valid
+email), `ticket_price` (0 or more, two decimals) and `price_currency` (USD, CAD or GBP, set exactly when a
+price is). Nothing is filled in for existing itineraries, which print exactly as before until edited.
+It was checked on both projects afterwards: the three columns and four rules exist, signed-in users can
+update them, anonymous users can't read them and nobody has delete. Staging had no itineraries; production's
+two existing itineraries were unchanged, with no contact email or price filled in.
+**Apply it before deploying the price / contact email code:** that code reads these columns on every
+itinerary page and PDF, so without the migration the Itinerary Generator fails to load.
 
 ## 4. Passport encryption key (once, before anyone saves a passport)
 In the production **SQL editor** (generate your own random value of 40+ characters; never commit it):

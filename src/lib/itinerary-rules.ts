@@ -1,6 +1,6 @@
 // Manual itineraries (Itinerary Generator): types, validation and the database row shape. Pure: shared by
 // the editor in the browser, the Server Action, the PDF and the tests. The database checks the same rules
-// (migration 28), so nothing invalid is stored even if this file is bypassed.
+// (migrations 28, 30 and 31), so nothing invalid is stored even if this file is bypassed.
 //
 // Nothing is ever filled in: a field the agent leaves empty stays empty and is shown as "Not provided".
 // There is no ticket-number field. An itinerary is "Proposed" until the agent records the airline booking
@@ -19,6 +19,12 @@ export const JOURNEY_TYPES: JourneyType[] = ["One-way", "Return", "Round-trip", 
 
 export type CabinClass = "Economy" | "Premium Economy" | "Business Class" | "First Class";
 export const CABIN_CLASSES: CabinClass[] = ["Economy", "Premium Economy", "Business Class", "First Class"];
+
+export type PriceCurrency = "USD" | "CAD" | "GBP";
+export const PRICE_CURRENCIES: PriceCurrency[] = ["USD", "CAD", "GBP"];
+
+/** The contact email a new itinerary starts with; the agent can change or clear it per itinerary. */
+export const DEFAULT_CONTACT_EMAIL = "flyveratravel@yahoo.com";
 
 export type ItineraryStatus = "Proposed" | "Confirmed";
 export const ITINERARY_STATUSES: ItineraryStatus[] = ["Proposed", "Confirmed"];
@@ -52,6 +58,10 @@ export type ManualItinerary = {
   airlineReference: string | null;
   segments: ItinerarySegment[];
   notes: string | null;
+  /** null = never set (saved before migration 31); "" = cleared by the agent. Printed only when it has a value. */
+  contactEmail: string | null;
+  ticketPrice: number | null;
+  priceCurrency: PriceCurrency | null; // set exactly when ticketPrice is
   createdAt: string;
   updatedAt: string;
   createdByName: string | null;
@@ -80,6 +90,9 @@ export type ItineraryForm = {
   passengerPhone: string;
   airlineReference: string;
   notes: string;
+  contactEmail: string;
+  ticketPrice: string; // as typed; "" = no price
+  priceCurrency: PriceCurrency;
   segments: SegmentForm[];
 };
 
@@ -116,6 +129,9 @@ export const emptyItineraryForm = (journeyType: JourneyType = "One-way"): Itiner
   passengerPhone: "",
   airlineReference: "",
   notes: "",
+  contactEmail: DEFAULT_CONTACT_EMAIL,
+  ticketPrice: "",
+  priceCurrency: "USD",
   segments: Array.from({ length: minSegments(journeyType) }, emptySegmentForm),
 });
 
@@ -127,6 +143,10 @@ export const itineraryToForm = (it: ManualItinerary): ItineraryForm => ({
   passengerPhone: it.passengerPhone ?? "",
   airlineReference: it.airlineReference ?? "",
   notes: it.notes ?? "",
+  // Never set (saved before contact emails existed): offer the default, which the agent sees and can change.
+  contactEmail: it.contactEmail ?? DEFAULT_CONTACT_EMAIL,
+  ticketPrice: it.ticketPrice === null ? "" : String(it.ticketPrice),
+  priceCurrency: it.priceCurrency ?? "USD",
   segments: it.segments.map((s) => ({
     airline: s.airline,
     flightNumber: s.flightNumber,
@@ -155,11 +175,19 @@ const PHONE_RE = /^[0-9+()\s./-]+$/;
 const REFERENCE_RE = /^[A-Z0-9]{5,8}$/;
 const FLIGHT_RE = /^[A-Z0-9]{2,3} ?[0-9]{1,4}[A-Z]?$/;
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+const PRICE_RE = /^\d{1,10}(\.\d{1,2})?$/;
 
 const clean = (v: string) => v.trim().replace(/\s+/g, " ");
 /** "ek  202" → "EK 202" (as the database stores it). */
 export const normalFlightNumber = (v: string) => clean(v).toUpperCase();
 export const normalReference = (v: string) => v.replace(/\s+/g, "").toUpperCase();
+/** "1,250.50 " → "1250.50" (thousands separators and spaces dropped). */
+const normalPrice = (v: string) => v.replace(/[,\s]/g, "");
+/** The typed price as a number, or null when empty or not a valid amount. */
+export function parsePrice(v: string): number | null {
+  const p = normalPrice(v);
+  return PRICE_RE.test(p) ? Number(p) : null;
+}
 
 /** A real calendar date in YYYY-MM-DD form. */
 export function isIsoDate(v: string) {
@@ -212,6 +240,11 @@ export function validateItinerary(f: ItineraryForm): ItineraryErrors {
   if (ref && !REFERENCE_RE.test(ref)) fields.airlineReference = "Use the 5–8 letters and numbers the airline gave you, e.g. X7K2QP.";
   else if (f.status === "Confirmed" && !ref) fields.airlineReference = "A confirmed itinerary needs the airline booking reference the airline gave you.";
   if (f.notes.trim().length > 2000) fields.notes = "Keep notes under 2,000 characters.";
+  const contact = f.contactEmail.trim();
+  if (contact && (!EMAIL_RE.test(contact) || contact.length > 254)) fields.contactEmail = "Enter a valid contact email, e.g. name@example.com.";
+  const price = normalPrice(f.ticketPrice);
+  if (price && !PRICE_RE.test(price)) fields.ticketPrice = "Enter the price as a number, e.g. 1250 or 1250.50.";
+  if (!PRICE_CURRENCIES.includes(f.priceCurrency)) fields.priceCurrency = "Choose USD, CAD or GBP.";
 
   let segmentsList: string | undefined;
   const min = JOURNEY_TYPES.includes(f.journeyType) ? minSegments(f.journeyType) : 1;
@@ -257,6 +290,7 @@ export function segmentRow(s: SegmentForm): ItinerarySegment {
 
 /** The columns written for an itinerary (code, people and timestamps are set by the database). */
 export function itineraryRow(f: ItineraryForm) {
+  const price = parsePrice(f.ticketPrice);
   return {
     status: f.status,
     journey_type: f.journeyType,
@@ -265,6 +299,9 @@ export function itineraryRow(f: ItineraryForm) {
     passenger_phone: orNull(f.passengerPhone),
     airline_reference: normalReference(f.airlineReference) || null,
     notes: f.notes.trim() || null,
+    contact_email: f.contactEmail.trim(), // "" = cleared on purpose (migration 31)
+    ticket_price: price,
+    price_currency: price === null ? null : f.priceCurrency,
     segments: f.segments.map(segmentRow),
   };
 }
@@ -282,6 +319,9 @@ export function formFromInput(raw: unknown): ItineraryForm {
     passengerPhone: text(r.passengerPhone),
     airlineReference: text(r.airlineReference),
     notes: text(r.notes),
+    contactEmail: text(r.contactEmail),
+    ticketPrice: text(r.ticketPrice),
+    priceCurrency: PRICE_CURRENCIES.includes(r.priceCurrency as PriceCurrency) ? (r.priceCurrency as PriceCurrency) : ("" as PriceCurrency),
     segments: segs.map((x) => {
       const s = (x && typeof x === "object" ? x : {}) as Record<string, unknown>;
       return {
@@ -312,6 +352,9 @@ export type ItineraryRow = {
   airline_reference: string | null;
   segments: Partial<ItinerarySegment>[] | null;
   notes: string | null;
+  contact_email: string | null;
+  ticket_price: number | string | null; // numeric: PostgREST sends a JSON number
+  price_currency: string | null;
   created_at: string;
   updated_at: string;
   created_by: string | null;
@@ -319,9 +362,16 @@ export type ItineraryRow = {
 };
 
 export const ITINERARY_COLUMNS =
-  "id, code, status, journey_type, passenger_name, passenger_email, passenger_phone, airline_reference, segments, notes, created_at, updated_at, created_by, updated_by";
+  "id, code, status, journey_type, passenger_name, passenger_email, passenger_phone, airline_reference, segments, notes, contact_email, ticket_price, price_currency, created_at, updated_at, created_by, updated_by";
 
 const str = (v: unknown) => (typeof v === "string" && v.trim() ? v : null);
+
+function storedPrice(price: unknown, currency: unknown): Pick<ManualItinerary, "ticketPrice" | "priceCurrency"> {
+  const n = typeof price === "number" ? price : typeof price === "string" && price.trim() ? Number(price) : NaN;
+  return Number.isFinite(n) && PRICE_CURRENCIES.includes(currency as PriceCurrency)
+    ? { ticketPrice: n, priceCurrency: currency as PriceCurrency }
+    : { ticketPrice: null, priceCurrency: null };
+}
 
 export function mapItinerary(row: ItineraryRow, nameOf: (id: string | null) => string | null = () => null): ManualItinerary {
   return {
@@ -347,6 +397,8 @@ export function mapItinerary(row: ItineraryRow, nameOf: (id: string | null) => s
       cabin: CABIN_CLASSES.includes(s.cabin as CabinClass) ? (s.cabin as CabinClass) : null,
     })),
     notes: row.notes,
+    contactEmail: typeof row.contact_email === "string" ? row.contact_email : null,
+    ...storedPrice(row.ticket_price, row.price_currency),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     createdByName: nameOf(row.created_by),
@@ -355,6 +407,13 @@ export function mapItinerary(row: ItineraryRow, nameOf: (id: string | null) => s
 }
 
 // ── Display ──────────────────────────────────────────────────────────────────
+/** "USD 1,250.00": the currency code, not a symbol ($ is the same for USD and CAD). Null when there's no price. */
+export function priceLabel(price: number | null | undefined, currency: PriceCurrency | null | undefined) {
+  if (price === null || price === undefined || !currency) return null;
+  return `${currency} ${new Intl.NumberFormat("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(price)}`;
+}
+/** A Proposed itinerary's price can still change, so it's labelled as quoted. */
+export const priceHeading = (status: ItineraryStatus) => (status === "Confirmed" ? "Ticket price" : "Quoted ticket price");
 export const stopsLabel = (n: number | null) => (n === null ? NOT_PROVIDED : n === 0 ? "Non-stop" : n === 1 ? "1 stop" : `${n} stops`);
 
 /** "2027-01-15" → "Fri 15 Jan 2027"; no date → "Not provided". */

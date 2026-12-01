@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs";
 import { PDFDocument } from "pdf-lib";
 import {
   CABIN_CLASSES,
+  DEFAULT_CONTACT_EMAIL,
   emptyItineraryForm,
   emptySegmentForm,
   firstProblem,
@@ -18,6 +19,9 @@ import {
   minSegments,
   NOT_A_TICKET,
   NOT_PROVIDED,
+  parsePrice,
+  PRICE_CURRENCIES,
+  priceLabel,
   PROPOSED_LABEL,
   routeSummary,
   SEGMENT_KEYS,
@@ -244,6 +248,138 @@ describe("Return journeys and cabin class", () => {
     assert.ok(lines.includes("Return"), "journey type box");
     assert.match(all, /Cabin: Business Class/);
     assert.match(all, /Cabin: Not provided/);
+  });
+});
+
+describe("ticket price and contact email", () => {
+  const dbRow = (over = {}) => ({
+    id: "00000000-0000-4000-8000-000000000004",
+    code: "IT-5004",
+    status: "Proposed",
+    journey_type: "Return",
+    passenger_name: "Test Passenger",
+    passenger_email: null,
+    passenger_phone: null,
+    airline_reference: null,
+    segments: [{ airline: "Emirates", flightNumber: "EK 1", from: "LHR", to: "DXB", departDate: "2027-05-01", cabin: "Economy" }],
+    notes: null,
+    created_at: "2026-12-01T10:00:00Z",
+    updated_at: "2026-12-01T10:00:00Z",
+    created_by: null,
+    updated_by: null,
+    ...over,
+  });
+  const pdfInput = (over = {}) => ({
+    code: "IT-5004",
+    status: "Proposed",
+    journeyType: "One-way",
+    passengerName: "Test Passenger",
+    passengerEmail: null,
+    passengerPhone: null,
+    airlineReference: null,
+    notes: null,
+    segments: itineraryRow(form()).segments,
+    contactEmail: null,
+    ticketPrice: null,
+    priceCurrency: null,
+    ...over,
+  });
+
+  it("a new itinerary starts with the Flyvera contact email, no price and USD", () => {
+    const f = emptyItineraryForm();
+    assert.equal(DEFAULT_CONTACT_EMAIL, "flyveratravel@yahoo.com");
+    assert.equal(f.contactEmail, DEFAULT_CONTACT_EMAIL);
+    assert.equal(f.ticketPrice, "");
+    assert.equal(f.priceCurrency, "USD");
+    assert.deepEqual(PRICE_CURRENCIES, ["USD", "CAD", "GBP"]);
+    const row = itineraryRow(form());
+    assert.equal(row.contact_email, DEFAULT_CONTACT_EMAIL);
+    assert.equal(row.ticket_price, null);
+    assert.equal(row.price_currency, null, "no currency is stored without a price");
+  });
+
+  it("the contact email can be changed or cleared per itinerary, and must be valid when given", () => {
+    assert.equal(itineraryRow(form({ contactEmail: " sales@example.com " })).contact_email, "sales@example.com");
+    assert.equal(itineraryRow(form({ contactEmail: "  " })).contact_email, "", "cleared on purpose is stored as empty, not null");
+    assert.equal(firstProblem(validateItinerary(form({ contactEmail: "" }))), null);
+    assert.match(firstProblem(validateItinerary(form({ contactEmail: "flyvera at yahoo" }))), /valid contact email/);
+  });
+
+  it("the price is optional: a number of 0 or more with up to two decimals, in USD, CAD or GBP", () => {
+    for (const [typed, stored] of [["1250", 1250], ["1250.5", 1250.5], ["1,250.50", 1250.5], [" 0 ", 0], ["9999999999.99", 9999999999.99]]) {
+      const f = form({ ticketPrice: typed, priceCurrency: "CAD" });
+      assert.equal(firstProblem(validateItinerary(f)), null, typed);
+      assert.equal(itineraryRow(f).ticket_price, stored, typed);
+      assert.equal(itineraryRow(f).price_currency, "CAD");
+    }
+    for (const bad of ["-5", "12.345", "abc", "1e5", "$100", "12345678901"]) {
+      assert.match(firstProblem(validateItinerary(form({ ticketPrice: bad }))), /price as a number/, bad);
+      assert.equal(parsePrice(bad), null, bad);
+    }
+    assert.match(firstProblem(validateItinerary(form({ priceCurrency: "EUR" }))), /USD, CAD or GBP/);
+    const f = formFromInput({ ...form(), ticketPrice: "99", priceCurrency: "EUR", contactEmail: "a@b.co" });
+    assert.equal(f.priceCurrency, "", "an unknown currency from outside is refused");
+    assert.equal(f.ticketPrice, "99");
+    assert.equal(f.contactEmail, "a@b.co");
+  });
+
+  it("an itinerary saved before these fields existed reads with none, shows none, and offers the default when edited", () => {
+    const old = mapItinerary(dbRow());
+    assert.equal(old.contactEmail, null);
+    assert.equal(old.ticketPrice, null);
+    assert.equal(old.priceCurrency, null);
+    const f = itineraryToForm(old);
+    assert.equal(f.contactEmail, DEFAULT_CONTACT_EMAIL);
+    assert.equal(f.ticketPrice, "");
+    assert.equal(f.journeyType, "Return", "Return is kept");
+    assert.equal(f.segments[0].cabin, "Economy", "cabin class is kept");
+  });
+
+  it("an edited itinerary keeps its price, currency and contact email, including a cleared one", () => {
+    const it = mapItinerary(dbRow({ contact_email: "", ticket_price: 899.99, price_currency: "GBP" }));
+    assert.equal(it.contactEmail, "");
+    const f = itineraryToForm(it);
+    assert.equal(f.contactEmail, "", "a cleared contact email isn't put back");
+    assert.equal(f.ticketPrice, "899.99");
+    assert.equal(f.priceCurrency, "GBP");
+    assert.equal(mapItinerary(dbRow({ ticket_price: "1250.00", price_currency: "CAD" })).ticketPrice, 1250, "numeric sent as text is read too");
+  });
+
+  it("formats the price with its currency code", () => {
+    assert.equal(priceLabel(1250, "USD"), "USD 1,250.00");
+    assert.equal(priceLabel(1250.5, "CAD"), "CAD 1,250.50");
+    assert.equal(priceLabel(0, "GBP"), "GBP 0.00");
+    assert.equal(priceLabel(null, "USD"), null);
+  });
+
+  it("the PDF prints the price with its currency and the contact email", async () => {
+    const { lines } = await itineraryPdf(pdfInput({ contactEmail: "flyveratravel@yahoo.com", ticketPrice: 1250.5, priceCurrency: "CAD" }), "2026-12-01");
+    assert.ok(lines.includes("QUOTED TICKET PRICE"), "labelled as quoted while Proposed");
+    assert.ok(lines.includes("CAD 1,250.50"));
+    assert.ok(lines.includes("CONTACT EMAIL"));
+    assert.ok(lines.includes("flyveratravel@yahoo.com"));
+    assert.ok(lines.some((l) => l.includes(NOT_A_TICKET)), "still says it isn't a receipt or invoice");
+    const confirmed = await itineraryPdf(pdfInput({ status: "Confirmed", airlineReference: "X7K2QP", ticketPrice: 640, priceCurrency: "GBP" }), "2026-12-01");
+    assert.ok(confirmed.lines.includes("TICKET PRICE"));
+    assert.ok(confirmed.lines.includes("GBP 640.00"));
+    assert.ok(!confirmed.lines.includes("CONTACT EMAIL"), "no contact email entered, none printed");
+  });
+
+  it("the PDF of an itinerary without them prints neither (as before)", async () => {
+    for (const over of [{}, { contactEmail: "" }]) {
+      const { lines } = await itineraryPdf(pdfInput(over), "2026-12-01");
+      assert.ok(!lines.some((l) => /TICKET PRICE|CONTACT EMAIL/.test(l)));
+    }
+  });
+
+  it("the preview shows the same price and contact email", () => {
+    const view = read("src/components/itineraries/ItineraryView.tsx");
+    assert.match(view, /priceLabel\(it\.ticketPrice, it\.priceCurrency\)/);
+    assert.match(view, /priceHeading\(it\.status\)/);
+    assert.match(view, /Contact email/);
+    const editor = read("src/components/itineraries/ItineraryEditor.tsx");
+    assert.match(editor, /contactEmail: f\.contactEmail\.trim\(\) \|\| null/);
+    assert.match(editor, /ticketPrice: parsePrice\(f\.ticketPrice\)/);
   });
 });
 

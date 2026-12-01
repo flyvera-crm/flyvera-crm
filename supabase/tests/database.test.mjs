@@ -58,9 +58,9 @@ before(async () => {
 
 // ═════════════════════════════════════════════════════════════════════════════
 describe("1 · Migrations & structure", () => {
-  it("applies all 30 migrations in order on an empty database", () => {
+  it("applies all 31 migrations in order on an empty database", () => {
     const files = migrationFiles();
-    assert.equal(files.length, 30);
+    assert.equal(files.length, 31);
     assert.deepEqual(files, [...files].sort());
   });
 
@@ -2618,6 +2618,58 @@ describe("30 · Itinerary Return journeys and cabin class (migration 30)", () =>
       const [edited] = await q("update manual_itineraries set passenger_name = 'Edited' where id = $1 returning passenger_name, segments", [row.id]);
       assert.equal(edited.passenger_name, "Edited");
       assert.ok(!("cabin" in edited.segments[0]), "nothing added to existing flights");
+    });
+  });
+});
+
+// ═════════════════════════════════════════════════════════════════════════════
+describe("31 · Itinerary ticket price and contact email (migration 31)", () => {
+  const as = async (q, userId) => {
+    await q("reset role");
+    await q("select set_config('request.jwt.claims', $1, true)", [JSON.stringify({ sub: userId, role: "authenticated" })]);
+    await q("set local role authenticated");
+  };
+  const SEGS = JSON.stringify([{ airline: "Emirates", flightNumber: "EK 202", from: "DXB", to: "JFK", departDate: "2027-03-10", cabin: "Economy" }]);
+  const INSERT = `insert into manual_itineraries (organization_id, journey_type, passenger_name, segments, contact_email, ticket_price, price_currency)
+                  values ($1, 'Return', 'Test Passenger', $2::jsonb, $3, $4, $5) returning id, contact_email, ticket_price, price_currency`;
+
+  it("stores a price with its currency (USD, CAD or GBP) and a contact email, or none of them", async () => {
+    await asOwner(db, async (q) => {
+      await as(q, USERS.leo.id);
+      for (const cur of ["USD", "CAD", "GBP"]) {
+        const [row] = await q(INSERT, [ORG, SEGS, "flyveratravel@yahoo.com", "1250.50", cur]);
+        assert.equal(Number(row.ticket_price), 1250.5);
+        assert.equal(row.price_currency, cur);
+        assert.equal(row.contact_email, "flyveratravel@yahoo.com");
+      }
+      const [none] = await q(INSERT, [ORG, SEGS, null, null, null]);
+      assert.deepEqual([none.contact_email, none.ticket_price, none.price_currency], [null, null, null]);
+      const [cleared] = await q(INSERT, [ORG, SEGS, "", "0", "USD"]);
+      assert.equal(cleared.contact_email, "", "a contact email cleared on purpose is kept as empty");
+      assert.equal(Number(cleared.ticket_price), 0);
+    });
+  });
+
+  it("refuses a bad email, a negative price, another currency, or a price without a currency (and the reverse)", async () => {
+    await asOwner(db, async (q) => {
+      await as(q, USERS.leo.id);
+      await q.fails(INSERT, [ORG, SEGS, "not an email", null, null], /contact_email_check/);
+      await q.fails(INSERT, [ORG, SEGS, null, "-1", "USD"], /ticket_price_check/);
+      await q.fails(INSERT, [ORG, SEGS, null, "100", "EUR"], /price_currency_check/);
+      await q.fails(INSERT, [ORG, SEGS, null, "100", null], /price_with_currency/);
+      await q.fails(INSERT, [ORG, SEGS, null, null, "USD"], /price_with_currency/);
+    });
+  });
+
+  it("itineraries saved before this migration stay valid and editable, with nothing filled in", async () => {
+    await asOwner(db, async (q) => {
+      await as(q, USERS.leo.id);
+      const [row] = await q(
+        `insert into manual_itineraries (organization_id, journey_type, passenger_name, segments) values ($1, 'One-way', 'Test Passenger', $2::jsonb) returning id`,
+        [ORG, SEGS],
+      );
+      const [edited] = await q("update manual_itineraries set notes = 'Edited' where id = $1 returning notes, contact_email, ticket_price, price_currency", [row.id]);
+      assert.deepEqual([edited.notes, edited.contact_email, edited.ticket_price, edited.price_currency], ["Edited", null, null, null]);
     });
   });
 });

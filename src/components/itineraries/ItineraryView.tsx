@@ -7,6 +7,8 @@ import {
   NOT_PROVIDED,
   PROPOSED_LABEL,
   PROPOSED_NOTICE,
+  priceHeading,
+  priceLabel,
   routeSummary,
   stopsLabel,
   type ManualItinerary,
@@ -14,7 +16,17 @@ import {
 
 export type ItineraryViewData = Pick<
   ManualItinerary,
-  "status" | "journeyType" | "passengerName" | "passengerEmail" | "passengerPhone" | "airlineReference" | "segments" | "notes"
+  | "status"
+  | "journeyType"
+  | "passengerName"
+  | "passengerEmail"
+  | "passengerPhone"
+  | "airlineReference"
+  | "segments"
+  | "notes"
+  | "contactEmail"
+  | "ticketPrice"
+  | "priceCurrency"
 > & { code: string | null };
 
 export function ItineraryStatusBadge({ status }: { status: ManualItinerary["status"] }) {
@@ -26,6 +38,8 @@ const Missing = () => <span className="font-normal text-navy-300">{NOT_PROVIDED}
 /** The itinerary as the passenger will see it (same content as the PDF). Shows only what was entered. */
 export function ItineraryView({ it }: { it: ItineraryViewData }) {
   const proposed = it.status !== "Confirmed";
+  // Shown only when entered (itineraries saved before these fields existed have neither).
+  const price = priceLabel(it.ticketPrice, it.priceCurrency);
   return (
     <Card className="overflow-hidden">
       <div className="flex flex-wrap items-center justify-between gap-3 bg-navy-900 px-5 py-4 text-white sm:px-6">
@@ -74,6 +88,18 @@ export function ItineraryView({ it }: { it: ItineraryViewData }) {
           <dt className="text-xs font-semibold uppercase tracking-wide text-navy-400">Route</dt>
           <dd className="mt-0.5 text-navy-700">{routeSummary(it.segments) || <Missing />}</dd>
         </div>
+        {price && (
+          <div>
+            <dt className="text-xs font-semibold uppercase tracking-wide text-navy-400">{priceHeading(it.status)}</dt>
+            <dd className="mt-0.5 font-semibold tabular-nums text-navy-900">{price}</dd>
+          </div>
+        )}
+        {it.contactEmail && (
+          <div className={price ? "sm:col-span-2" : "sm:col-span-3"}>
+            <dt className="text-xs font-semibold uppercase tracking-wide text-navy-400">Contact email</dt>
+            <dd className="mt-0.5 break-all text-navy-700">{it.contactEmail}</dd>
+          </div>
+        )}
       </dl>
 
       <ol className="space-y-3 border-t border-navy-50 px-5 py-5 sm:px-6">

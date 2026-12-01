@@ -15,6 +15,8 @@ import {
   MAX_SEGMENTS,
   minSegments,
   normalReference,
+  parsePrice,
+  PRICE_CURRENCIES,
   segmentRow,
   validateItinerary,
   withJourneyType,
@@ -86,14 +88,18 @@ export function ItineraryEditor({ itinerary }: { itinerary: ManualItinerary | nu
     passengerPhone: f.passengerPhone.trim() || null,
     airlineReference: normalReference(f.airlineReference) || null,
     notes: f.notes.trim() || null,
+    contactEmail: f.contactEmail.trim() || null,
+    ticketPrice: parsePrice(f.ticketPrice),
+    priceCurrency: f.priceCurrency,
     segments: f.segments.map(segmentRow),
   };
 
-  const text = (id: string, label: string, value: string, onChange: (v: string) => void, error?: string, opts: { required?: boolean; type?: string; hint?: string; placeholder?: string; className?: string } = {}) => (
+  const text = (id: string, label: string, value: string, onChange: (v: string) => void, error?: string, opts: { required?: boolean; type?: string; hint?: string; placeholder?: string; className?: string; inputMode?: "decimal" } = {}) => (
     <Field id={id} label={label} required={opts.required} error={error} hint={opts.hint} className={opts.className}>
       <input
         {...fieldA11y(id, { error, hint: opts.hint })}
         type={opts.type ?? "text"}
+        inputMode={opts.inputMode}
         value={value}
         placeholder={opts.placeholder}
         onChange={(e) => onChange(e.target.value)}
@@ -168,6 +174,33 @@ export function ItineraryEditor({ itinerary }: { itinerary: ManualItinerary | nu
               {text("it-ref", "Airline booking reference", f.airlineReference, (v) => set("airlineReference", v), fieldErr("airlineReference"), {
                 required: f.status === "Confirmed",
                 hint: "Only the reference the airline gave you. Leave empty if there isn't one yet.",
+              })}
+            </FormSection>
+
+            <FormSection title="Price and contact" description="Printed on the itinerary when filled in. Leave the price empty to print none.">
+              {text("it-price", "Ticket price", f.ticketPrice, (v) => set("ticketPrice", v), fieldErr("ticketPrice"), {
+                inputMode: "decimal",
+                placeholder: "1250.00",
+                hint: f.status === "Confirmed" ? undefined : "Printed as a quoted price while the itinerary is Proposed.",
+              })}
+              <Field id="it-currency" label="Currency" error={fieldErr("priceCurrency")}>
+                <select
+                  {...fieldA11y("it-currency", { error: fieldErr("priceCurrency") })}
+                  value={f.priceCurrency}
+                  onChange={(e) => set("priceCurrency", e.target.value as ItineraryForm["priceCurrency"])}
+                  className={inputClass(!!fieldErr("priceCurrency"), "h-11")}
+                >
+                  {PRICE_CURRENCIES.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              {text("it-contact", "Contact email", f.contactEmail, (v) => set("contactEmail", v), fieldErr("contactEmail"), {
+                type: "email",
+                hint: "Who the passenger should contact. Change it for this itinerary if needed, or clear it to print none.",
+                className: "sm:col-span-2",
               })}
             </FormSection>
           </Card>
