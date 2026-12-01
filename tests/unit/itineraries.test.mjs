@@ -6,12 +6,16 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { PDFDocument } from "pdf-lib";
 import {
+  CABIN_CLASSES,
   emptyItineraryForm,
   emptySegmentForm,
   firstProblem,
   formFromInput,
   itineraryRow,
+  itineraryToForm,
+  JOURNEY_TYPES,
   mapItinerary,
+  minSegments,
   NOT_A_TICKET,
   NOT_PROVIDED,
   PROPOSED_LABEL,
@@ -125,7 +129,7 @@ describe("stored shape", () => {
       created_by: null,
       updated_by: null,
     });
-    assert.deepEqual(it.segments[0], { airline: "Qatar Airways", flightNumber: "QR 1", from: "DOH", to: "LHR", departDate: "2027-05-01", departTime: null, arriveDate: null, arriveTime: null, stops: null, baggage: null });
+    assert.deepEqual(it.segments[0], { airline: "Qatar Airways", flightNumber: "QR 1", from: "DOH", to: "LHR", departDate: "2027-05-01", departTime: null, arriveDate: null, arriveTime: null, stops: null, baggage: null, cabin: null }, "an itinerary saved before cabin class existed reads as not specified");
     assert.equal(stopsLabel(null), NOT_PROVIDED);
     assert.equal(stopsLabel(0), "Non-stop");
     assert.equal(routeSummary([{ from: "DXB", to: "LHR" }, { from: "LHR", to: "DXB" }]), "DXB → LHR → DXB");
@@ -182,6 +186,64 @@ describe("itinerary PDF", () => {
     const many = Array.from({ length: 12 }, (_, i) => segment({ flightNumber: `EK ${300 + i}` }));
     const { bytes } = await itineraryPdf(stored({ journeyType: "Multi-city", segments: itineraryRow(form({ segments: many })).segments }), "2026-12-01");
     assert.ok((await PDFDocument.load(bytes)).getPageCount() > 1);
+  });
+});
+
+describe("Return journeys and cabin class", () => {
+  it("Return is a journey type of its own that needs just one flight, separate from Round-trip", () => {
+    assert.deepEqual(JOURNEY_TYPES, ["One-way", "Return", "Round-trip", "Multi-city"]);
+    assert.equal(minSegments("Return"), 1);
+    assert.equal(minSegments("Round-trip"), 2);
+    assert.equal(firstProblem(validateItinerary(form({ journeyType: "Return" }))), null);
+    assert.equal(withJourneyType(form(), "Return").segments.length, 1, "switching to Return adds no flight");
+    assert.equal(itineraryRow(form({ journeyType: "Return" })).journey_type, "Return");
+  });
+
+  it("cabin class is optional: one of the four classes, or not specified (never filled in)", () => {
+    assert.deepEqual(CABIN_CLASSES, ["Economy", "Premium Economy", "Business Class", "First Class"]);
+    assert.equal(emptySegmentForm().cabin, "");
+    assert.equal(itineraryRow(form()).segments[0].cabin, null, "not specified is stored as null");
+    for (const c of CABIN_CLASSES) {
+      const f = form({ segments: [segment({ cabin: c })] });
+      assert.equal(firstProblem(validateItinerary(f)), null, c);
+      assert.equal(itineraryRow(f).segments[0].cabin, c);
+    }
+    assert.match(firstProblem(validateItinerary(form({ segments: [segment({ cabin: "Luxury" })] }))), /Choose a cabin class/);
+    assert.equal(formFromInput({ ...form(), segments: [segment({ cabin: "Business Class" })] }).segments[0].cabin, "Business Class");
+  });
+
+  it("an edited itinerary keeps each flight's cabin class", () => {
+    const saved = mapItinerary({
+      id: "00000000-0000-4000-8000-000000000002",
+      code: "IT-5002",
+      status: "Proposed",
+      journey_type: "Return",
+      passenger_name: "Test Passenger",
+      passenger_email: null,
+      passenger_phone: null,
+      airline_reference: null,
+      segments: [{ airline: "Emirates", flightNumber: "EK 1", from: "LHR", to: "DXB", departDate: "2027-05-01", cabin: "First Class" }],
+      notes: null,
+      created_at: "2026-12-01T10:00:00Z",
+      updated_at: "2026-12-01T10:00:00Z",
+      created_by: null,
+      updated_by: null,
+    });
+    assert.equal(saved.journeyType, "Return");
+    assert.equal(saved.segments[0].cabin, "First Class");
+    assert.equal(itineraryToForm(saved).segments[0].cabin, "First Class");
+  });
+
+  it("the PDF shows the journey type and each flight's cabin class (or that it wasn't provided)", async () => {
+    const segments = itineraryRow(form({ segments: [segment({ cabin: "Business Class" }), segment({ flightNumber: "EK 3", cabin: "" })] })).segments;
+    const { lines } = await itineraryPdf(
+      { code: "IT-5003", status: "Proposed", journeyType: "Return", passengerName: "Test Passenger", passengerEmail: null, passengerPhone: null, airlineReference: null, notes: null, segments },
+      "2026-12-01",
+    );
+    const all = lines.join("\n");
+    assert.ok(lines.includes("Return"), "journey type box");
+    assert.match(all, /Cabin: Business Class/);
+    assert.match(all, /Cabin: Not provided/);
   });
 });
 

@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { saveItinerary } from "@/lib/actions/itineraries";
 import { callAction } from "@/lib/action-call";
 import {
+  CABIN_CLASSES,
   emptyItineraryForm,
   emptySegmentForm,
   firstProblem,
@@ -215,7 +216,22 @@ export function ItineraryEditor({ itinerary }: { itinerary: ManualItinerary | nu
                   {text(`seg${i}-dtime`, "Departure time", s.departTime, (v) => setSeg(i, "departTime", v), segErr(i, "departTime"), { type: "time", hint: "Local time" })}
                   {text(`seg${i}-adate`, "Arrival date", s.arriveDate, (v) => setSeg(i, "arriveDate", v), segErr(i, "arriveDate"), { type: "date" })}
                   {text(`seg${i}-atime`, "Arrival time", s.arriveTime, (v) => setSeg(i, "arriveTime", v), segErr(i, "arriveTime"), { type: "time", hint: "Local time" })}
-                  {text(`seg${i}-bag`, "Baggage", s.baggage, (v) => setSeg(i, "baggage", v), segErr(i, "baggage"), { placeholder: "1 × 23 kg checked, 7 kg cabin", className: "sm:col-span-2 lg:col-span-4" })}
+                  <Field id={`seg${i}-cabin`} label="Cabin class" error={segErr(i, "cabin")} className="sm:col-span-2 lg:col-span-1">
+                    <select
+                      {...fieldA11y(`seg${i}-cabin`, { error: segErr(i, "cabin") })}
+                      value={s.cabin}
+                      onChange={(e) => setSeg(i, "cabin", e.target.value)}
+                      className={inputClass(!!segErr(i, "cabin"), "h-11")}
+                    >
+                      <option value="">Not specified</option>
+                      {CABIN_CLASSES.map((c) => (
+                        <option key={c} value={c}>
+                          {c}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+                  {text(`seg${i}-bag`, "Baggage", s.baggage, (v) => setSeg(i, "baggage", v), segErr(i, "baggage"), { placeholder: "1 × 23 kg checked, 7 kg cabin", className: "sm:col-span-2 lg:col-span-3" })}
                 </div>
               </Card>
             ))}

@@ -212,7 +212,7 @@ export async function itineraryPdf(it: ItineraryPdfInput, generatedOn: string): 
     center("Local times", mid, ly - 22, 7, font, NAVY_400);
     // Baggage strip
     page.drawRectangle({ x: x0 + 4, y: top - cardH, width: w - 4, height: 22, color: NAVY_50 });
-    text(fit(`Baggage: ${g.baggage ?? NOT_PROVIDED}`, w - 40, 8, bold), colL, top - cardH + 8, 8, bold, NAVY_700);
+    text(fit(`Cabin: ${g.cabin ?? NOT_PROVIDED}   ·   Baggage: ${g.baggage ?? NOT_PROVIDED}`, w - 40, 8, bold), colL, top - cardH + 8, 8, bold, NAVY_700);
     y = top - cardH - 12;
   };
   it.segments.forEach((g, i) => segmentCard(g, i + 1));

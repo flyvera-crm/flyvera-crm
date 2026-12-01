@@ -13,8 +13,12 @@ export const ITINERARY_ROLES: AppRole[] = ["admin", "ticketing_agent"];
 export const canUseItineraries = (role: AppRole | undefined) => Boolean(role && ITINERARY_ROLES.includes(role));
 export const ITINERARY_CODE_RE = /^IT-\d+$/;
 
-export type JourneyType = "One-way" | "Round-trip" | "Multi-city";
-export const JOURNEY_TYPES: JourneyType[] = ["One-way", "Round-trip", "Multi-city"];
+/** "Return" is a single return-direction flight (one flight, like One-way); Round-trip has out and back. */
+export type JourneyType = "One-way" | "Return" | "Round-trip" | "Multi-city";
+export const JOURNEY_TYPES: JourneyType[] = ["One-way", "Return", "Round-trip", "Multi-city"];
+
+export type CabinClass = "Economy" | "Premium Economy" | "Business Class" | "First Class";
+export const CABIN_CLASSES: CabinClass[] = ["Economy", "Premium Economy", "Business Class", "First Class"];
 
 export type ItineraryStatus = "Proposed" | "Confirmed";
 export const ITINERARY_STATUSES: ItineraryStatus[] = ["Proposed", "Confirmed"];
@@ -31,10 +35,11 @@ export type ItinerarySegment = {
   arriveTime: string | null;
   stops: number | null; // null = not specified
   baggage: string | null;
+  cabin: CabinClass | null; // null = not specified (flights saved before cabin class existed have none)
 };
 
 /** The only keys a stored segment may have (the database refuses any other). */
-export const SEGMENT_KEYS = ["airline", "flightNumber", "from", "to", "departDate", "departTime", "arriveDate", "arriveTime", "stops", "baggage"] as const;
+export const SEGMENT_KEYS = ["airline", "flightNumber", "from", "to", "departDate", "departTime", "arriveDate", "arriveTime", "stops", "baggage", "cabin"] as const;
 
 export type ManualItinerary = {
   dbId: string;
@@ -65,6 +70,7 @@ export type SegmentForm = {
   arriveTime: string;
   stops: string;
   baggage: string;
+  cabin: string; // "" = not specified
 };
 export type ItineraryForm = {
   status: ItineraryStatus;
@@ -85,8 +91,8 @@ export const MAX_SEGMENTS = 16;
 /** "Not specified" plus the choices the editor offers. */
 export const STOP_CHOICES = ["", "0", "1", "2", "3"] as const;
 
-/** Minimum flights per journey type: a round trip has an outbound and a return, multi-city at least two legs. */
-export const minSegments = (t: JourneyType) => (t === "One-way" ? 1 : 2);
+/** Minimum flights per journey type: one-way and return one flight; a round trip out and back; multi-city two legs. */
+export const minSegments = (t: JourneyType) => (t === "One-way" || t === "Return" ? 1 : 2);
 
 export const emptySegmentForm = (): SegmentForm => ({
   airline: "",
@@ -99,6 +105,7 @@ export const emptySegmentForm = (): SegmentForm => ({
   arriveTime: "",
   stops: "",
   baggage: "",
+  cabin: "",
 });
 
 export const emptyItineraryForm = (journeyType: JourneyType = "One-way"): ItineraryForm => ({
@@ -131,6 +138,7 @@ export const itineraryToForm = (it: ManualItinerary): ItineraryForm => ({
     arriveTime: s.arriveTime ?? "",
     stops: s.stops === null ? "" : String(s.stops),
     baggage: s.baggage ?? "",
+    cabin: s.cabin ?? "",
   })),
 });
 
@@ -186,12 +194,13 @@ export function validateSegment(s: SegmentForm): SegmentErrors {
   if (s.arriveTime && !TIME_RE.test(s.arriveTime)) e.arriveTime = "Use 24-hour time, e.g. 18:20.";
   if (!(STOP_CHOICES as readonly string[]).includes(s.stops)) e.stops = "Choose the number of stops.";
   if (s.baggage.trim().length > 200) e.baggage = "Keep baggage details under 200 characters.";
+  if (s.cabin && !CABIN_CLASSES.includes(s.cabin as CabinClass)) e.cabin = "Choose a cabin class.";
   return e;
 }
 
 export function validateItinerary(f: ItineraryForm): ItineraryErrors {
   const fields: ItineraryErrors["fields"] = {};
-  if (!JOURNEY_TYPES.includes(f.journeyType)) fields.journeyType = "Choose one-way, round-trip or multi-city.";
+  if (!JOURNEY_TYPES.includes(f.journeyType)) fields.journeyType = "Choose one-way, return, round-trip or multi-city.";
   if (!ITINERARY_STATUSES.includes(f.status)) fields.status = "Choose Proposed or Confirmed.";
   if (!clean(f.passengerName)) fields.passengerName = "Enter the passenger's name.";
   else if (clean(f.passengerName).length > 120) fields.passengerName = "Keep the name under 120 characters.";
@@ -242,6 +251,7 @@ export function segmentRow(s: SegmentForm): ItinerarySegment {
     arriveTime: s.arriveTime || null,
     stops: s.stops === "" ? null : Number(s.stops),
     baggage: orNull(s.baggage),
+    cabin: CABIN_CLASSES.includes(s.cabin as CabinClass) ? (s.cabin as CabinClass) : null,
   };
 }
 
@@ -285,6 +295,7 @@ export function formFromInput(raw: unknown): ItineraryForm {
         arriveTime: text(s.arriveTime),
         stops: text(s.stops),
         baggage: text(s.baggage),
+        cabin: text(s.cabin),
       };
     }),
   };
@@ -333,6 +344,7 @@ export function mapItinerary(row: ItineraryRow, nameOf: (id: string | null) => s
       arriveTime: str(s.arriveTime),
       stops: typeof s.stops === "number" ? s.stops : null,
       baggage: str(s.baggage),
+      cabin: CABIN_CLASSES.includes(s.cabin as CabinClass) ? (s.cabin as CabinClass) : null,
     })),
     notes: row.notes,
     createdAt: row.created_at,

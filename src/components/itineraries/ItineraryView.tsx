@@ -101,6 +101,8 @@ export function ItineraryView({ it }: { it: ItineraryViewData }) {
               </div>
             </div>
             <p className="bg-navy-50 px-4 py-2 text-xs text-navy-700">
+              <span className="font-semibold">Cabin:</span> {s.cabin ?? NOT_PROVIDED}
+              <span className="mx-2 text-navy-300">·</span>
               <span className="font-semibold">Baggage:</span> {s.baggage ?? NOT_PROVIDED}
             </p>
           </li>

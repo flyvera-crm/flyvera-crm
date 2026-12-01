@@ -211,6 +211,7 @@ Always staging first, then production, and only one new migration (or a known se
 | 27 `pnr_verification_sources` | applied 30 Nov 2026 | applied 30 Nov 2026 |
 | 28 `manual_itineraries` | applied 1 Dec 2026 | applied 1 Dec 2026 |
 | 29 `manual_itineraries_grants` | applied 1 Dec 2026 | applied 1 Dec 2026 |
+| 30 `itinerary_return_and_cabin` | applied 1 Dec 2026 | applied 1 Dec 2026 |
 
 Migration 25 was checked on both projects afterwards: the `Flight request` AI action kind,
 `ai_actions.flight_search_id` and its link to flight searches, and the `ai_actions_guard_flight_request`
@@ -239,6 +240,14 @@ afterwards. Migration 29 exists because hosted Supabase doesn't grant table perm
 automatically: without it, staging refused the table with "permission denied". Any future migration that
 creates a table the app uses must grant it to `authenticated` explicitly. Apply both before deploying the
 Itinerary Generator code, which reads and writes `manual_itineraries`.
+
+Migration 30 (Itinerary Generator: Return journeys and cabin class) was checked on both projects afterwards:
+journey types are One-way, Return, Round-trip and Multi-city, with One-way and Return needing one flight and
+the others two; flights may carry an optional `cabin` (Economy, Premium Economy, Business Class, First Class)
+and no other new field; signed-in users can still run the segment check, anonymous users can't, and nobody
+has delete. Staging had no itineraries; production's two existing itineraries passed the new rules unchanged.
+Apply it before deploying the Return / cabin class code: that code saves a `cabin` field on every flight,
+which the database refuses without this migration.
 
 ## 4. Passport encryption key (once, before anyone saves a passport)
 In the production **SQL editor** (generate your own random value of 40+ characters; never commit it):

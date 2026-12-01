@@ -58,9 +58,9 @@ before(async () => {
 
 // ═════════════════════════════════════════════════════════════════════════════
 describe("1 · Migrations & structure", () => {
-  it("applies all 29 migrations in order on an empty database", () => {
+  it("applies all 30 migrations in order on an empty database", () => {
     const files = migrationFiles();
-    assert.equal(files.length, 29);
+    assert.equal(files.length, 30);
     assert.deepEqual(files, [...files].sort());
   });
 
@@ -2571,5 +2571,53 @@ describe("29 · Manual itineraries (migration 28)", () => {
     assert.deepEqual([...new Set(fks.rows.map((r) => r.target))].sort(), ["organizations", "profiles"]);
     const refs = await db.query(`select conrelid::regclass::text as source from pg_constraint where confrelid = 'public.manual_itineraries'::regclass`);
     assert.deepEqual(refs.rows, [], "no other table points at itineraries");
+  });
+});
+
+// ═════════════════════════════════════════════════════════════════════════════
+describe("30 · Itinerary Return journeys and cabin class (migration 30)", () => {
+  const as = async (q, userId) => {
+    await q("reset role");
+    await q("select set_config('request.jwt.claims', $1, true)", [JSON.stringify({ sub: userId, role: "authenticated" })]);
+    await q("set local role authenticated");
+  };
+  const seg = (over = {}) => ({ airline: "Emirates", flightNumber: "EK 202", from: "DXB", to: "JFK", departDate: "2027-03-10", ...over });
+  const INSERT = `insert into manual_itineraries (organization_id, journey_type, passenger_name, segments)
+                  values ($1, $2, 'Test Passenger', $3::jsonb) returning id, journey_type, segments`;
+
+  it("Return is accepted with a single flight; Round-trip and Multi-city still need two", async () => {
+    await asOwner(db, async (q) => {
+      await as(q, USERS.leo.id);
+      const [row] = await q(INSERT, [ORG, "Return", JSON.stringify([seg()])]);
+      assert.equal(row.journey_type, "Return");
+      await q.fails(INSERT, [ORG, "Round-trip", JSON.stringify([seg()])], /round_trip_segments/);
+      await q.fails(INSERT, [ORG, "Multi-city", JSON.stringify([seg()])], /round_trip_segments/);
+      await q.fails(INSERT, [ORG, "Return-ish", JSON.stringify([seg()])], /journey_type_check/);
+    });
+  });
+
+  it("each flight may carry one of the four cabin classes, or none; anything else is refused", async () => {
+    await asOwner(db, async (q) => {
+      await as(q, USERS.leo.id);
+      for (const cabin of ["Economy", "Premium Economy", "Business Class", "First Class", null]) {
+        const [row] = await q(INSERT, [ORG, "One-way", JSON.stringify([seg({ cabin })])]);
+        assert.equal(row.segments[0].cabin, cabin);
+      }
+      for (const cabin of ["Luxury", "economy", "", 1]) {
+        await q.fails(INSERT, [ORG, "One-way", JSON.stringify([seg({ cabin })])], /segments_valid/);
+      }
+      await q.fails(INSERT, [ORG, "One-way", JSON.stringify([seg({ ticketNumber: "1762345678901" })])], /segments_valid/, "other unknown fields are still refused");
+    });
+  });
+
+  it("itineraries saved before this migration (no cabin, existing journey types) stay valid and editable", async () => {
+    await asOwner(db, async (q) => {
+      await as(q, USERS.leo.id);
+      const old = { airline: "Qatar Airways", flightNumber: "QR 1", from: "DOH", to: "LHR", departDate: "2027-05-01", departTime: null, arriveDate: null, arriveTime: null, stops: null, baggage: null };
+      const [row] = await q(INSERT, [ORG, "Round-trip", JSON.stringify([old, { ...old, from: "LHR", to: "DOH" }])]);
+      const [edited] = await q("update manual_itineraries set passenger_name = 'Edited' where id = $1 returning passenger_name, segments", [row.id]);
+      assert.equal(edited.passenger_name, "Edited");
+      assert.ok(!("cabin" in edited.segments[0]), "nothing added to existing flights");
+    });
   });
 });
